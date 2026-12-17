@@ -28,8 +28,12 @@ fn incident(rules: &Rules, targets: &[(&str, u16)]) -> Incident {
     engine.into_ranked().remove(0)
 }
 
+/// The server answered an exploit path, so it may have worked.
 fn medium(rules: &Rules) -> Incident {
-    probes(rules, 200)
+    let probe = ("/cgi-bin/luci/;stok=/locale?password=hunter2", 200);
+    let found = incident(rules, &[probe, probe]);
+    assert_eq!(found.level, Level::Medium);
+    found
 }
 
 fn probes(rules: &Rules, status: u16) -> Incident {
@@ -99,7 +103,9 @@ fn only_a_possible_success_raises() {
     let rules = Rules::load(None).unwrap();
     // An attacker can write "this worked" into a request that the server rejected, and the
     // owner's own scanner also looks targeted.
-    for (status, worked) in [(404, 1.0), (200, 0.6)] {
+    // And a 200 for an attack inside a parameter says nothing: single-page apps, and most other
+    // sites, send their normal page.
+    for (status, worked) in [(404, 1.0), (200, 0.6), (200, 1.0)] {
         let mut found = probes(&rules, status);
         let score = found.score;
         let (url, _requests) = server(vec![jev("targeted", 1.0, worked)]);
@@ -151,7 +157,7 @@ fn failures_pause_and_change_nothing() {
 fn background_noise_is_not_sent() {
     let rules = Rules::load(None).unwrap();
     let mut found = medium(&rules);
-    let hit = found.rules.remove("web.sqli").unwrap();
+    let hit = found.rules.remove("web.known-exploit").unwrap();
     found.rules.insert("ssh.bruteforce".into(), hit);
     let mut ai = classifier("http://127.0.0.1:9"); // Nothing listens there.
     assert!(review(&mut ai, &mut found, &rules, 1).is_empty());

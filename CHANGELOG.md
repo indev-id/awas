@@ -25,6 +25,8 @@
 - Cloudflare's addresses are recognised, and not called the attacker
 - Fewer false alarms: scripts such as `thumb.php`, offices that share one address, expired tokens,
   and sites that answer every address with one page
+- The AI no longer takes a 200 for an attack inside a parameter as a success, and a normal page is
+  recognised when its size varies a little
 - A leaked file can no longer be hidden by making the home page look the same size
 - Rotated logs that match a `*` are read once, with any naming scheme
 - Less memory when catching up, and less disk use during a flood

@@ -52,7 +52,7 @@ pub struct Signal {
     /// How many equal findings this stands for.
     #[serde(default = "one")]
     pub count: u64,
-    /// How many of them the web server answered with content.
+    /// How many of them the web server answered in a way that may mean success.
     #[serde(default)]
     pub answered: u64,
 }
@@ -166,6 +166,12 @@ static LOGIN_PATH: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// Large pages often differ by a few bytes, such as a token or their own address. Small answers
+/// must have the same size, because most leaked files are small.
+fn same_page(a: u64, b: u64) -> bool {
+    a == b || (a.min(b) >= 4_000 && a.abs_diff(b) <= a / 100)
+}
+
 impl Detector {
     /// Sets the clock. Without it, as in `awas scan`, nothing is forgotten.
     pub fn at(&mut self, now: i64) {
@@ -237,6 +243,21 @@ impl Detector {
             return Vec::new(); // Ordinary traffic costs no memory.
         }
 
+        // Most sites ignore parameters they don't know, so an answer to an attack inside one says
+        // nothing. Only an attack on the path itself can find something.
+        let in_path: BTreeSet<String> = if answered && !matched.is_empty() {
+            let only_path = WebRecord {
+                target: r.target.split('?').next().unwrap_or_default().to_string(),
+                referer: String::new(),
+                ua: String::new(),
+                ..r.clone()
+            };
+            let found = rules.match_web(&only_path);
+            found.iter().map(|rule| rule.id.clone()).collect()
+        } else {
+            BTreeSet::new()
+        };
+
         let script = matched.iter().any(|rule| rule.id == "web.webshell") && answered;
         let known_script = script && self.is_known_script(&path, who, r.ts);
         let learned = r.ts >= since + learning_hours * HOUR;
@@ -266,7 +287,7 @@ impl Detector {
                 } else {
                     shown.clone()
                 });
-            signal.answered = u64::from(answered);
+            signal.answered = u64::from(in_path.contains(&rule.id));
             if rule.id == "web.webshell" {
                 if answered && (state.shells.len() < 10 || state.shells.contains_key(&shown_path)) {
                     let uses = state.shells.entry(shown_path.clone()).or_default();
@@ -350,11 +371,15 @@ impl Detector {
     /// Whether this is the page that the site answers unknown paths with. It has the
     /// size of the home page, or two other probes got the same size.
     fn is_usual_page(&mut self, r: &WebRecord, path: &str) -> bool {
-        if self.home.contains(&r.bytes) {
+        if self.home.iter().any(|size| same_page(*size, r.bytes)) {
             return true;
         }
         let path = hash(path);
-        let Some((_, paths)) = self.probes.iter_mut().find(|(size, _)| *size == r.bytes) else {
+        let Some((_, paths)) = self
+            .probes
+            .iter_mut()
+            .find(|(size, _)| same_page(*size, r.bytes))
+        else {
             self.probes.push_back((r.bytes, vec![path]));
             if self.probes.len() > 64 {
                 self.probes.pop_front();

@@ -623,3 +623,70 @@ fn database_passwords_typed_as_names_are_not_shown() {
     let found = run(&[mysql(0, "198.51.100.7", "Sommer2026!")]);
     assert!(!format!("{found:?}").contains("Sommer2026"));
 }
+
+/// Reported from a real server: the owner's harmless test of a site that answers every address with
+/// its normal page. The page contains its own address, so its size differs a little.
+#[test]
+fn harmless_test_of_a_single_page_app() {
+    let mut lines = vec![web(0, "203.0.113.50", "GET /", 200, 48_210, BROWSER)];
+    for (i, target) in [
+        "/?id=1%27%20UNION%20SELECT%201,2--",
+        "/products?q=%3Cscript%3Ealert(1)%3C/script%3E",
+        "/.env",
+        "/.git/config",
+        "/wp-login.php",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let at = i64::try_from(i).unwrap() + 1;
+        let size = 48_210 + target.len() as u64;
+        lines.push(web(
+            at,
+            "198.51.100.1",
+            &format!("GET {target}"),
+            200,
+            size,
+            "curl/8.5.0",
+        ));
+    }
+    let found = run(&lines);
+    let incident = find(&found, "198.51.100.1");
+    assert!(incident.level <= Level::Medium, "{incident:#?}");
+    assert!(incident.evidence.is_empty());
+    assert!(incident.rules.values().all(|hit| hit.answered == 0));
+}
+
+#[test]
+fn a_small_leak_is_not_taken_for_the_home_page() {
+    let found = run(&[
+        web(0, "203.0.113.50", "GET /", 200, 1_500, BROWSER),
+        web(1, "198.51.100.1", "GET /.env", 200, 1_501, BROWSER),
+    ]);
+    assert_eq!(find(&found, "198.51.100.1").level, Level::High);
+}
+
+#[test]
+fn an_answer_to_a_parameter_is_no_success() {
+    let found = run(&[
+        web(
+            0,
+            "198.51.100.1",
+            "GET /?id=1%27%20UNION%20SELECT%201,2--",
+            200,
+            900,
+            BROWSER,
+        ),
+        web(
+            1,
+            "198.51.100.1",
+            "GET /cgi-bin/luci/;stok=/locale",
+            200,
+            70,
+            BROWSER,
+        ),
+    ]);
+    let rules = &find(&found, "198.51.100.1").rules;
+    assert_eq!(rules["web.sqli"].answered, 0);
+    assert_eq!(rules["web.known-exploit"].answered, 1);
+}

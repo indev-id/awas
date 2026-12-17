@@ -54,6 +54,8 @@ With agents, the same address on several servers is one incident. Accounts are k
   that answers a wrong password with 200 or a redirect hides brute force.
 - **Which page was sent.** Some sites answer every address with the same page. awas recognises that
   by its size, but the first one or two probes may look like a leaked file.
+- **Whether an attack inside a parameter worked.** Sites ignore parameters they don't know, so
+  `/?id=...` is answered with 200 either way. It adds points, but never counts as a success.
 - **Shell commands, new SSH keys, cron jobs, processes.** Planned.
 - **Queries in a database, and wrong passwords for Redis.** They are not logged.
 - **Mail, FTP, message queues, Elasticsearch's own log, IIS.** Not supported.
