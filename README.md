@@ -15,7 +15,7 @@ works after 34 failures is an alert.
 
 - **Scored, not just matched**: how often, how many kinds, and above all whether it worked
 - **Explained**: every point and what to do next, without any AI or account
-- **Light**: one program of about 7 MB, around 20 MB of memory. Only a main server opens a port
+- **Light**: one program of about 8 MB, around 20 MB of memory. Only a main server opens a port
 - **One place for many servers**: [agents](#watch-several-servers) need no keys or channels of their own
 - **Private**: nothing leaves your servers except the alerts you set up
 - **AI if you want it**: [your own key](docs/configuration.md#ai), or a local model. It can't hide an attack
