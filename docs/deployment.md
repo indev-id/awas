@@ -74,10 +74,10 @@ sudo sh -c 'set -a; . /etc/awas/awas.env; awas -c /etc/awas/awas.yaml test-notif
 
 journald can't be read from a container, so the server needs log files such as `/var/log/auth.log`.
 
-**1. Get the image.** Until the first release, build it once:
+**1. Get the image:**
 
 ```bash
-docker build -t indevid/awas https://github.com/indev-id/awas.git
+docker pull indevid/awas
 ```
 
 **2. Make a folder** with the compose file:
@@ -131,7 +131,7 @@ Is a file not readable? Look at its group with `ls -ln /var/log/nginx`, and add 
 | What it found | `docker compose exec awas awas status` |
 | After changing `awas.yaml` | `docker compose restart awas` |
 | After changing `.env` or `docker-compose.yml` | `docker compose up -d` |
-| Update | Get the image again, then `docker compose up -d` |
+| Update | `docker compose pull`, then `docker compose up -d` |
 | Remove awas and its data | `docker compose down -v` |
 
 ## Several servers

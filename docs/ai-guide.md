@@ -47,8 +47,6 @@ Prompt to start with:
    | nginx in Docker behind Cloudflare | [Docker behind Cloudflare](../examples/docker-cloudflare/README.md) |
    | Several servers | The above, then [Several servers](deployment.md#several-servers) |
 
-   There is no release yet: build the image or the program from GitHub, as the guides say.
-   `install.sh` doesn't work before the first release.
 4. **Use `journald` or `ssh`, never both.** A server without `/var/log/auth.log` needs `journald`,
    which doesn't work in a container.
 5. **Check for a proxy.** If most addresses in the access log are private or Cloudflare's, awas

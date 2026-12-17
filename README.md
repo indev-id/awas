@@ -6,6 +6,7 @@
 
 <p>
   <a href="https://github.com/indev-id/awas/actions/workflows/ci.yml"><img src="https://github.com/indev-id/awas/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/indev-id/awas/releases/latest"><img src="https://img.shields.io/github/v/release/indev-id/awas" alt="Latest release"></a>
   <a href="https://hub.docker.com/r/indevid/awas"><img src="https://img.shields.io/docker/pulls/indevid/awas?label=docker%20pulls" alt="Docker pulls"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/contributions-welcome-brightgreen" alt="Contributions welcome"></a>
@@ -30,12 +31,6 @@ works after 34 failures is an alert.
 - **AI if you want it**: [your own key](#enhance-it-with-an-llm), or a local model. It can't hide an attack
 
 ## Try it
-
-There is no release yet, so build the image once. It takes a few minutes:
-
-```bash
-docker build -t indevid/awas https://github.com/indev-id/awas.git
-```
 
 ```bash
 docker run --rm --network none -u 0 -v /var/log:/var/log:ro indevid/awas scan /var/log/auth.log
@@ -106,17 +101,21 @@ Image: [indevid/awas](https://hub.docker.com/r/indevid/awas).
 
 ### Without Docker
 
-With [Rust](https://rustup.rs) 1.89 or newer, straight from GitHub:
+[install.sh](install.sh) gets the latest release and checks it. The same command updates awas:
 
 ```bash
-cargo install --locked --git https://github.com/indev-id/awas
+curl -fsSL https://raw.githubusercontent.com/indev-id/awas/main/install.sh | sudo env AWAS_INSTALL_DIR=/usr/local/bin sh
+```
+
+Or build it yourself, with [Rust](https://rustup.rs) 1.89 or newer:
+
+```bash
+cargo install --locked --git https://github.com/indev-id/awas --tag v0.1.0
 ```
 
 ```bash
 sudo install ~/.cargo/bin/awas /usr/local/bin/
 ```
-
-<sub>From the first release on, [install.sh](install.sh) gets a ready-made program instead.</sub>
 
 ## Watch a server
 
