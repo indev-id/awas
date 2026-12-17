@@ -127,7 +127,12 @@ pub fn explain(incident: &Incident, rules: &Rules, style: &Style) -> String {
     if incident.evidence.is_empty() {
         let _ = writeln!(
             out,
-            "No evidence that anything succeeded. Attempts alone stop at 79 points.\n"
+            "No evidence that anything succeeded. {}\n",
+            if incident.keeps_attacking() {
+                "But this source keeps attacking your app, so it is more than random scanning."
+            } else {
+                "Random scanning stops at 49 points."
+            }
         );
     } else {
         let _ = writeln!(

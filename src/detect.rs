@@ -55,6 +55,9 @@ pub struct Signal {
     /// How many of them the web server answered in a way that may mean success.
     #[serde(default)]
     pub answered: u64,
+    /// How many of them attacked the input of a page that exists.
+    #[serde(default)]
+    pub on_app: u64,
 }
 
 fn one() -> u64 {
@@ -74,6 +77,7 @@ impl Signal {
             server: String::new(),
             count: 1,
             answered: 0,
+            on_app: 0,
         }
     }
 
@@ -166,6 +170,16 @@ static LOGIN_PATH: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// Attacks on what an app does with its input.
+const INJECTIONS: [&str; 6] = [
+    "web.sqli",
+    "web.nosqli",
+    "web.xss",
+    "web.traversal",
+    "web.cmdi",
+    "web.ssrf",
+];
+
 /// Large pages often differ by a few bytes, such as a token or their own address. Small answers
 /// must have the same size, because most leaked files are small.
 fn same_page(a: u64, b: u64) -> bool {
@@ -245,7 +259,7 @@ impl Detector {
 
         // Most sites ignore parameters they don't know, so an answer to an attack inside one says
         // nothing. Only an attack on the path itself can find something.
-        let in_path: BTreeSet<String> = if answered && !matched.is_empty() {
+        let in_path: BTreeSet<String> = if !matched.is_empty() {
             let only_path = WebRecord {
                 target: r.target.split('?').next().unwrap_or_default().to_string(),
                 referer: String::new(),
@@ -287,7 +301,17 @@ impl Detector {
                 } else {
                     shown.clone()
                 });
-            signal.answered = u64::from(in_path.contains(&rule.id));
+            signal.answered = u64::from(answered && in_path.contains(&rule.id));
+            // Scanners try long lists of paths on everybody. Who works on the input of a page has
+            // found one. Redirects, 403, 404 and a proxy's errors come for any address, and so do
+            // a 400 for a strange path and the usual page.
+            let exists = if in_path.contains(&rule.id) {
+                answered || matches!(r.status, 422 | 500)
+            } else {
+                r.target.contains('?') && (r.ok() || matches!(r.status, 400 | 401 | 422 | 500))
+            };
+            let on_app = exists && INJECTIONS.contains(&rule.id.as_str());
+            signal.on_app = u64::from(on_app);
             if rule.id == "web.webshell" {
                 if answered && (state.shells.len() < 10 || state.shells.contains_key(&shown_path)) {
                     let uses = state.shells.entry(shown_path.clone()).or_default();

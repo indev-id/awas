@@ -22,15 +22,19 @@ With agents, the same address on several servers is one incident. Accounts are k
 | Level | Score | Meaning |
 | --- | --- | --- |
 | low | 0 to 19 | A probe or two |
-| medium | 20 to 49 | Persistent, and nothing suggests it works |
-| high | 50 to 79 | Several kinds of attack, or a possible exposure |
+| medium | 20 to 49 | Random scanning and password guessing, however varied. Nothing suggests it works |
+| high | 50 to 79 | A possible exposure, or somebody who keeps attacking your app |
 | critical | 80 to 100 | **Evidence that something worked** |
 
 1. Every hit adds the rule's points, and double when the server answered 2xx.
 2. Each rule has a cap, so a thousand identical attempts are not a thousand times worse.
 3. Points halve every hour. The incident keeps its highest score.
-4. Attempts alone stop at 79.
-5. Evidence sets a minimum score: a password login after 10 or more failures, a new user after
+4. Random scanning and password guessing stop at 49, because every server on the internet gets
+   them all day. It takes **100 attacks on the input of pages that exist**, such as SQL
+   injection in `/item?id=`, to make it high. Lists of files and paths don't count for this: scanners
+   send hundreds of them to everybody. Your own rules, and what happens on the server itself, are not limited to 49.
+5. Attempts alone stop at 79.
+6. Evidence sets a minimum score: a password login after 10 or more failures, a new user after
    such a login, a web shell in use after an exploit attempt, a new account with UID 0.
 
 `awas explain <ID>` shows this for one incident.

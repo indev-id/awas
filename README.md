@@ -9,7 +9,7 @@ works after 34 failures is an alert.
 ```
    ID  LEVEL     SCORE  SOURCE          EVENTS  WHAT
     2  critical     95  198.51.100.23       37  Administrator activity after a suspicious login +2 more
-    4  high         79  192.0.2.44          14  SQL injection attempt +5 more
+    4  high         79  192.0.2.44         164  SQL injection attempt +5 more
     1  medium       22  192.0.2.201          7  Failed SSH logins +1 more
 ```
 

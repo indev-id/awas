@@ -56,7 +56,8 @@ fn webhook(url: &str) -> Vec<Channel> {
 /// An incident with evidence, or only attempts.
 fn incident(engine: &mut Engine, source: &str, proof: Option<&str>) {
     let rules = Rules::load(None).unwrap();
-    for _ in 0..40 {
+    // So many that it is not a scanner passing by.
+    for _ in 0..60 {
         for rule in [
             "web.sqli",
             "web.xss",
@@ -64,7 +65,9 @@ fn incident(engine: &mut Engine, source: &str, proof: Option<&str>) {
             "web.scanner-ua",
             "ssh.bruteforce",
         ] {
-            engine.apply(&Signal::new(1_000, source.into(), rule), &rules);
+            let mut signal = Signal::new(1_000, source.into(), rule);
+            signal.on_app = u64::from(rule == "web.sqli" || rule == "web.xss");
+            engine.apply(&signal, &rules);
         }
     }
     if let Some(proof) = proof {

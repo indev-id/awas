@@ -47,7 +47,7 @@ check "maya, who mistyped twice" low "$(level 11)"
 check "scanner, who got a real .env" high "$(level 66)"
 check "scanner's evidence" "/.env" "$(ask 66 "i['evidence'][0].split()[0]")"
 check "prober of a single-page app" medium "$(level 67)"
-check "guesser at two doors, SSH and web" high "$(level 78)"
+check "guesser at two doors, SSH and web" medium "$(level 78)"
 check "intruder" critical "$(level 77)"
 check "intruder's new user is linked" True "$(ask 77 "any('support2' in e for e in i['evidence'])")"
 check "intruder's sudo is linked" True "$(ask 77 "any('ran sudo' in e for e in i['evidence'])")"
@@ -107,10 +107,10 @@ check "stopped agent is noticed" 1 "$(dc logs --no-log-prefix hook | grep -c '^M
 
 echo "Alerts"
 alerts=$(dc logs --no-log-prefix hook | grep '^ALERT' | sort)
-check "each sent once" "critical 172.31.99.77, high 172.31.99.66, high 172.31.99.78" "$(echo "$alerts" | sed 's/ALERT //' | paste -sd, - | sed 's/,/, /g')"
+check "each sent once" "critical 172.31.99.77, high 172.31.99.66" "$(echo "$alerts" | sed 's/ALERT //' | paste -sd, - | sed 's/,/, /g')"
 
 alerts=$(dc logs --no-log-prefix hook | grep '^MAIN [a-z]' | sort)
-check "each sent once by the main server" "critical 172.31.99.77, high 172.31.99.66, high 172.31.99.78" "$(echo "$alerts" | sed 's/MAIN //' | paste -sd, - | sed 's/,/, /g')"
+check "each sent once by the main server" "critical 172.31.99.77, high 172.31.99.66" "$(echo "$alerts" | sed 's/MAIN //' | paste -sd, - | sed 's/,/, /g')"
 
 echo; dc exec -T main awas status </dev/null || true
 echo; dc exec -T agent-web awas status </dev/null || true

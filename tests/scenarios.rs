@@ -83,7 +83,7 @@ fn persistent_attacks_of_several_kinds_are_high_but_never_critical() {
             i,
             "198.51.100.1",
             "GET /item?id=1%27%20UNION%20SELECT%201--",
-            404,
+            500,
             10,
             "sqlmap/1.7",
         ));
@@ -91,7 +91,7 @@ fn persistent_attacks_of_several_kinds_are_high_but_never_critical() {
             i,
             "198.51.100.1",
             "GET /?f=../../../../etc/passwd",
-            404,
+            500,
             10,
             "sqlmap/1.7",
         ));
@@ -99,7 +99,7 @@ fn persistent_attacks_of_several_kinds_are_high_but_never_critical() {
             i,
             "198.51.100.1",
             "GET /?x=$(id)",
-            404,
+            500,
             10,
             "sqlmap/1.7",
         ));
@@ -689,4 +689,110 @@ fn an_answer_to_a_parameter_is_no_success() {
     let rules = &find(&found, "198.51.100.1").rules;
     assert_eq!(rules["web.sqli"].answered, 0);
     assert_eq!(rules["web.known-exploit"].answered, 1);
+}
+
+/// Every server on the internet gets these all day.
+#[test]
+fn random_scanning_stays_medium() {
+    // One of everything, as a harmless test does.
+    let mixed: Vec<_> = [
+        "/?id=1%27%20UNION%20SELECT%201,2--",
+        "/?cmd=;cat%20/etc/passwd",
+        "/?f=../../../etc/shadow",
+        "/?q=%3Cscript%3Ealert(1)%3C/script%3E",
+        "/.env",
+        "/.git/config",
+        "/wp-login.php",
+        "/cgi-bin/luci/;stok=/locale",
+    ]
+    .iter()
+    .zip(0..)
+    .map(|(target, at)| {
+        web(
+            at,
+            "198.51.100.1",
+            &format!("GET {target}"),
+            404,
+            150,
+            "sqlmap/1.8",
+        )
+    })
+    .collect();
+    // A list of 400 files that may have leaked.
+    let files: Vec<_> = (0..400)
+        .map(|i| {
+            web(
+                i / 10,
+                "198.51.100.1",
+                &format!("GET /app{i}/.env"),
+                404,
+                150,
+                BROWSER,
+            )
+        })
+        .collect();
+    // Seen on a real server: 565 tries of one hole in Microsoft Exchange, which was not there.
+    let exchange: Vec<_> = (0..565)
+        .map(|i| {
+            web(
+                i / 10,
+                "198.51.100.1",
+                &format!("GET /owa/..%2f..%2fweb.config/{i}"),
+                404,
+                150,
+                BROWSER,
+            )
+        })
+        .collect();
+    // And a list of pages with holes that are not there either.
+    let pages: Vec<_> = (0..300)
+        .map(|i| {
+            web(
+                i / 10,
+                "198.51.100.1",
+                &format!("GET /p{i}.php?f=../../../etc/passwd"),
+                404,
+                150,
+                BROWSER,
+            )
+        })
+        .collect();
+    for lines in [mixed, files, exchange, pages] {
+        let found = run(&lines);
+        let incident = find(&found, "198.51.100.1");
+        assert_eq!(incident.level, Level::Medium, "{incident:#?}");
+    }
+}
+
+#[test]
+fn somebody_who_keeps_attacking_the_app_is_high() {
+    let attack = |i: i64| {
+        let request = format!("GET /item?id={i}%27%20UNION%20SELECT%20{i},2--");
+        let other = format!("GET /item?id=;cat%20/etc/passwd&n={i}");
+        let request = if i % 2 == 0 { request } else { other };
+        web(i, "198.51.100.1", &request, 500, 90, BROWSER)
+    };
+    let few = run(&(0..40).map(attack).collect::<Vec<_>>());
+    assert_eq!(find(&few, "198.51.100.1").level, Level::Medium);
+    // Behind a redirect, the same is only a scanner.
+    let moved: Vec<_> = (0..200)
+        .map(|i| attack(i).replace(" 500 90 ", " 301 90 "))
+        .collect();
+    assert_eq!(find(&run(&moved), "198.51.100.1").level, Level::Medium);
+    // An API has its input in the path.
+    let api: Vec<_> = (0..200)
+        .map(|i| {
+            web(
+                i,
+                "198.51.100.1",
+                &format!("GET /items/{i}%27%20UNION%20SELECT%201,2--"),
+                500,
+                90,
+                BROWSER,
+            )
+        })
+        .collect();
+    assert_eq!(find(&run(&api), "198.51.100.1").level, Level::High);
+    let many = run(&(0..200).map(attack).collect::<Vec<_>>());
+    assert_eq!(find(&many, "198.51.100.1").level, Level::High);
 }

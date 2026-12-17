@@ -2,7 +2,8 @@
 //! and fades with time.
 //!
 //! Attempts alone never score above [`ATTEMPT_CAP`]: "critical" always means there is evidence
-//! that something worked.
+//! that something worked. What every server on the internet gets all day stays at [`NOISE_CAP`],
+//! however much variety it has, unless somebody keeps working on one app.
 
 use crate::ai::Opinion;
 use crate::detect::Signal;
@@ -11,6 +12,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub const ATTEMPT_CAP: f64 = 79.0;
+const HIGH: f64 = 50.0;
+/// The most that random scanning and password guessing can score.
+pub const NOISE_CAP: f64 = 49.0;
+/// So many attacks on the input of existing pages are more than a scanner passing by tries.
+pub const MANY_ATTACKS: u64 = 100;
 /// An incident ends after a day without signals.
 const QUIET: i64 = 86_400;
 const MAX_OPEN: usize = 20_000;
@@ -35,7 +41,7 @@ impl Level {
     pub fn of(score: f64) -> Self {
         match score {
             s if s >= 80.0 => Self::Critical,
-            s if s >= 50.0 => Self::High,
+            s if s >= HIGH => Self::High,
             s if s >= 20.0 => Self::Medium,
             _ => Self::Low,
         }
@@ -60,6 +66,9 @@ pub struct Hit {
     /// How many of them the web server answered with content.
     #[serde(default)]
     pub answered: u64,
+    /// How many were attacks on the input of a page that exists.
+    #[serde(default)]
+    pub on_app: u64,
     /// The strongest evidence this rule gave.
     #[serde(default)]
     pub floor: f64,
@@ -106,6 +115,21 @@ pub struct Incident {
     pub ai: Opinion,
 }
 
+/// Whether random scanners cause this on any server. Rules of your own, and what happens on the
+/// server itself, are not noise.
+fn is_noise(rule: &str) -> bool {
+    rule.starts_with("web.")
+        || matches!(
+            rule,
+            "ssh.bruteforce"
+                | "ssh.spray"
+                | "ssh.distributed"
+                | "db.bruteforce"
+                | "db.probe"
+                | SEVERAL_SERVERS
+        )
+}
+
 impl Incident {
     /// Adds a signal. `half_life` is in seconds.
     fn add(&mut self, signal: &Signal, points: f64, cap: f64, half_life: f64) {
@@ -122,6 +146,7 @@ impl Incident {
         hit.last = hit.last.max(signal.ts);
         hit.count += signal.count;
         hit.answered += signal.answered;
+        hit.on_app += signal.on_app;
         if !signal.sample.is_empty() {
             hit.sample = signal.on_server(&signal.sample);
         }
@@ -145,11 +170,16 @@ impl Incident {
             }
         }
         let now = self.last_seen;
-        let sum: f64 = self
-            .rules
-            .values()
-            .map(|h| fade(h.points, h.last, now))
-            .sum();
+        let sum = |noise: bool| -> f64 {
+            let rules = self.rules.iter().filter(|(id, _)| is_noise(id) == noise);
+            rules.map(|(_, h)| fade(h.points, h.last, now)).sum()
+        };
+        let noise = if self.keeps_attacking() {
+            sum(true).max(HIGH)
+        } else {
+            sum(true).min(NOISE_CAP)
+        };
+        let sum = noise + sum(false);
         let floor = self
             .evidence
             .iter()
@@ -157,6 +187,11 @@ impl Incident {
             .fold(0.0, f64::max);
         self.score = self.score.max(sum.min(ATTEMPT_CAP)).max(floor);
         self.level = Level::of(self.score);
+    }
+
+    /// Whether this is more than a scanner that passes by.
+    pub fn keeps_attacking(&self) -> bool {
+        self.rules.values().map(|hit| hit.on_app).sum::<u64>() >= MANY_ATTACKS
     }
 
     /// How many rules found evidence that something worked.
