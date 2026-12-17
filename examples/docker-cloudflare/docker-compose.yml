@@ -1,0 +1,17 @@
+services:
+  awas:
+    build: https://github.com/indev-id/awas.git
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    group_add: ["4"]      # "adm", which may read auth.log on Debian and Ubuntu
+    env_file: .env
+    volumes:
+      - ./awas.yaml:/etc/awas/awas.yaml:ro
+      - /etc/localtime:/etc/localtime:ro   # auth.log may have no time zone
+      - /var/log:/var/log:ro
+      - awas-data:/data
+
+volumes:
+  awas-data:

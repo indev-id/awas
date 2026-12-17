@@ -47,6 +47,24 @@ flowchart LR
 
 With one server, all of this happens there. [More about the score](docs/how-it-works.md).
 
+## Install
+
+**Docker, behind Cloudflare?** Follow [this guide](examples/docker-cloudflare/README.md), from start
+to finish in 15 minutes. Everything else below is for servers without Docker.
+
+There is no release yet, so build awas with [Rust](https://rustup.rs) 1.89 or newer:
+
+```bash
+cargo install --locked --git https://github.com/indev-id/awas
+```
+
+```bash
+sudo install ~/.cargo/bin/awas /usr/local/bin/
+```
+
+From the first release on, [install.sh](install.sh) and [docker-compose.yml](docker-compose.yml) get
+a ready-made program instead.
+
 ## Try it
 
 ```bash
@@ -58,24 +76,6 @@ No setup, and nothing is changed. Compressed logs work too:
 ```bash
 zcat /var/log/nginx/access.log.*.gz | awas scan -
 ```
-
-## Install
-
-Linux and macOS ([read the script](install.sh)):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/indev-id/awas/main/install.sh | sudo AWAS_INSTALL_DIR=/usr/local/bin sh
-```
-
-Without `sudo` and the setting, it goes to `~/.local/bin`, where `sudo awas` can't find it.
-
-With [Rust](https://rustup.rs) 1.89 or newer:
-
-```bash
-cargo install --locked --git https://github.com/indev-id/awas
-```
-
-With Docker, see [docker-compose.yml](docker-compose.yml).
 
 ## Watch a server
 

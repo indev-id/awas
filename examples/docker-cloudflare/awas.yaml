@@ -1,0 +1,20 @@
+server: dev          # shown in alerts
+data_dir: /data
+
+sources:
+  - type: web
+    path: /var/log/nginx/*access.log
+  - type: ssh        # remove this if the server has no auth.log
+    path: /var/log/auth.log
+
+# Your office, VPN, uptime monitors and app servers.
+allowlist: []
+#  - 203.0.113.10
+
+alerts:
+  min_level: high
+  digest_hour: 9
+
+notifications:
+  - type: slack
+    webhook_url: ${SLACK_WEBHOOK_URL}

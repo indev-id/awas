@@ -87,6 +87,9 @@ sources:
     path: /var/lib/docker/containers/<id>/<id>-json.log
 ```
 
+[A complete setup for Docker behind Cloudflare](../examples/docker-cloudflare/README.md) uses log files
+instead.
+
 A Docker path changes when the container is created again, so a log file in a mounted folder is
 more reliable.
 
