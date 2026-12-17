@@ -133,6 +133,7 @@ ai:
 - **What is sent:** the findings, with secrets removed, one shortened example each, and the
   names of user accounts involved. Not your server's name, and not the attacker's address. See
   it for any incident with `awas explain <ID> --ai-preview`.
+- [What it costs](../README.md#tokens-and-cost), measured.
 - Test your keys with `awas test-ai`. It asks about an invented incident.
 
 ## Your own rules

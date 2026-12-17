@@ -13,9 +13,12 @@ fn blocks(text: &str) -> Vec<&str> {
 
 #[test]
 fn configuration_examples() {
-    let text = include_str!("../docs/configuration.md");
     let mut checked = 0;
-    for block in blocks(text) {
+    let texts = [
+        include_str!("../docs/configuration.md"),
+        include_str!("../README.md"),
+    ];
+    for block in texts.into_iter().flat_map(blocks) {
         if block.starts_with("rules:") {
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(dir.path().join("a.yaml"), block).unwrap();
@@ -26,7 +29,7 @@ fn configuration_examples() {
         }
         checked += 1;
     }
-    assert_eq!(checked, 6);
+    assert_eq!(checked, 8);
 }
 
 #[test]

@@ -18,7 +18,7 @@ works after 34 failures is an alert.
 - **Light**: one program of about 8 MB, around 20 MB of memory. Only a main server opens a port
 - **One place for many servers**: [agents](#watch-several-servers) need no keys or channels of their own
 - **Private**: nothing leaves your servers except the alerts you set up
-- **AI if you want it**: [your own key](docs/configuration.md#ai), or a local model. It can't hide an attack
+- **AI if you want it**: [your own key](#enhance-it-with-an-llm), or a local model. It can't hide an attack
 
 ## How it works
 
@@ -129,6 +129,77 @@ sudo awas agent add web-1
 
 `awas status` on the main server shows every server, and you get an alert when one goes silent.
 [More about agents](docs/configuration.md#agents).
+
+## Enhance it with an LLM
+
+Optional. awas finds, scores and alerts without any AI. With your own key, it also adds:
+
+- **A plain explanation** to each alert, from an LLM: what happened, whether it worked, what to do
+- **A second opinion** on unclear cases, from the classifier [Jev](https://typesafe.ai)
+
+Use both, one or none. Secrets and personal data are removed first, and your server's name and the
+attacker's address are never sent. An AI can't lower a score or stop an alert.
+
+**1. Put your keys** in `/etc/awas/awas.env`, readable only by root (`chmod 600`):
+
+```
+ANTHROPIC_API_KEY=...
+TYPESAFE_API_KEY=...
+```
+
+**2. Add this** to `/etc/awas/awas.yaml`. With several servers, only on the main one:
+
+```yaml
+ai:
+  explainer:
+    provider: anthropic
+    api_key: ${ANTHROPIC_API_KEY}
+    model: claude-opus-5-5
+  classifier:
+    api_key: ${TYPESAFE_API_KEY}
+  max_per_hour: 30   # for each of the two
+```
+
+**3. Test the keys** with an invented incident, then restart awas:
+
+```bash
+sudo sh -c 'set -a; . /etc/awas/awas.env; awas -c /etc/awas/awas.yaml test-ai'
+```
+
+### Supported providers
+
+| For | Provider | Setting | Tested with the real service |
+| --- | --- | --- | --- |
+| Explanation | Anthropic (Claude) | `provider: anthropic` | Yes |
+| Explanation | OpenAI | `provider: openai` and a `model` | Not yet |
+| Explanation | OpenRouter, Ollama, vLLM, LM Studio and others with an OpenAI-style API | `provider: openai`, a `model` and a `url` | Not yet |
+| Second opinion | TypeSafe (Jev) | `classifier` | Yes |
+
+With Ollama on the same server, it costs nothing and nothing leaves the server.
+[All settings](docs/configuration.md#ai).
+
+### Tokens and cost
+
+awas asks for an explanation when an incident reaches high or critical, not for every log line.
+We recommend **Claude Opus 5.5**, the default. Claude Haiku 5.5 is the cheapest, with slightly
+less careful answers in our few tests.
+
+| Model | Tokens in | Tokens out | One answer | 1 a day | 10 a day | 50 a day |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Claude Opus 5.5** (recommended) | 630–1,260 | 190–320 | $0.008 | $0.24 a month | $2.40 | $12 |
+| Claude Sonnet 5.5 | 630–1,260 | 220–300 | $0.004 | $0.11 a month | $1.10 | $5.50 |
+| Claude Haiku 5.5 | 630–1,260 | 190–310 | $0.0002 | $0.01 a month | $0.06 | $0.30 |
+| Jev (second opinion) | 600–1,050 | free | $0.00003 | under $0.01 a month | $0.01 | $0.04 |
+
+- **An estimate, not a promise.** Measured on 17 December 2026 with three invented incidents, five
+  times each. Costs are for the middle one, with 30 days a month and without tax.
+- **How many a day** depends on your server. An incident can be asked about twice: at high, and
+  again at critical. Jev is also asked about unclear medium ones, so expect more of those.
+- **The most it can cost** is set by `max_per_hour`. At 30 every hour, all month, Opus would cost
+  about $170 to $235. With `max_per_hour: 3` that is at most about $24. Alerts still arrive when
+  the limit is reached, only without the AI text. Set a spending limit at your provider too.
+- **Prices change:** check [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing),
+  [TypeSafe](https://typesafe.ai/pricing) and [OpenAI](https://developers.openai.com/api/docs/pricing).
 
 ## What it doesn't do
 
