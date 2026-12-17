@@ -1,0 +1,48 @@
+# Runs awas without root. Install:
+#
+#   sudo cp awas /usr/local/bin/
+#   sudo mkdir -p /etc/awas && sudo awas init /etc/awas/awas.yaml
+#   sudo cp packaging/awas.service /etc/systemd/system/
+#   sudo systemctl enable --now awas
+#
+# Put secrets such as SLACK_WEBHOOK_URL=... in /etc/awas/awas.env (chmod 600).
+
+[Unit]
+Description=awas attack awareness
+Documentation=https://github.com/indev-id/awas
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/awas --config /etc/awas/awas.yaml watch
+EnvironmentFile=-/etc/awas/awas.env
+Restart=on-failure
+RestartSec=10
+
+# A temporary user that can read logs and nothing else.
+DynamicUser=yes
+SupplementaryGroups=adm systemd-journal
+StateDirectory=awas
+StateDirectoryMode=0700
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

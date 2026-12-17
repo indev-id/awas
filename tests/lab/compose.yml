@@ -1,0 +1,62 @@
+# A private network: nothing here is reachable from, or can reach, the outside.
+name: awas-lab
+x-client: &client
+  image: awas-lab
+  command: sleep infinity
+  init: true
+
+services:
+  ssh:
+    <<: *client
+    build: { context: ., dockerfile: lab.Dockerfile }
+    command: sh -c "rsyslogd && exec /usr/sbin/sshd -D"
+    volumes: ["ssh-logs:/var/log"]
+    networks: { lab: { ipv4_address: 172.31.99.2 } }
+  nginx:
+    image: nginx:alpine
+    volumes: ["./nginx.conf:/etc/nginx/conf.d/default.conf:ro", "nginx-logs:/logs"]
+    networks: { lab: { ipv4_address: 172.31.99.3 } }
+  apache:
+    image: httpd:alpine
+    command: httpd-foreground -c 'CustomLog /logs/access.log combined'
+    volumes: ["apache-logs:/logs"]
+    networks: { lab: { ipv4_address: 172.31.99.4 } }
+  caddy:
+    image: caddy:alpine
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy-logs:/logs"]
+    networks: { lab: { ipv4_address: 172.31.99.5 } }
+  hook:
+    image: python:alpine
+    command: python -u /hook.py
+    init: true
+    volumes: ["./hook.py:/hook.py:ro"]
+    networks: { lab: { ipv4_address: 172.31.99.6 } }
+  awas:
+    image: awas-lab-awas
+    build: { context: ../.. }
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    group_add: ["4"]
+    volumes:
+      - ./awas.yaml:/etc/awas/awas.yaml:ro
+      - ssh-logs:/logs/ssh:ro
+      - nginx-logs:/logs/nginx:ro
+      - apache-logs:/logs/apache:ro
+      - caddy-logs:/logs/caddy:ro
+      - data:/data
+    networks: { lab: { ipv4_address: 172.31.99.7 } }
+
+  visitor:  { <<: *client, networks: { lab: { ipv4_address: 172.31.99.10 } } }
+  maya:     { <<: *client, networks: { lab: { ipv4_address: 172.31.99.11 } } }
+  scanner:  { <<: *client, networks: { lab: { ipv4_address: 172.31.99.66 } } }
+  prober:   { <<: *client, networks: { lab: { ipv4_address: 172.31.99.67 } } }
+  intruder: { <<: *client, networks: { lab: { ipv4_address: 172.31.99.77 } } }
+  guesser:  { <<: *client, networks: { lab: { ipv4_address: 172.31.99.78 } } }
+  late:     { <<: *client, networks: { lab: { ipv4_address: 172.31.99.79 } } }
+
+networks:
+  lab:
+    internal: true
+    ipam: { config: [{ subnet: 172.31.99.0/24 }] }
+volumes: { ssh-logs: {}, nginx-logs: {}, apache-logs: {}, caddy-logs: {}, data: {} }

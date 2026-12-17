@@ -1,0 +1,10 @@
+server: lab
+data_dir: /data
+interval: 1
+sources:
+  - { type: ssh, path: /logs/ssh/auth.log }
+  - { type: web, path: /logs/nginx/access.log }
+  - { type: web, path: /logs/apache/access.log }
+  - { type: web, path: /logs/caddy/access.log }
+notifications:
+  - { type: webhook, url: "http://172.31.99.6:8080/" }

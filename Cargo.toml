@@ -1,0 +1,43 @@
+[package]
+name = "awas"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Lightweight attack awareness for small teams: scores suspicious activity in SSH and web logs"
+repository = "https://github.com/indev-id/awas"
+license = "GPL-3.0-or-later"
+publish = false
+readme = "README.md"
+keywords = ["security", "logs", "ssh", "intrusion-detection", "monitoring"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive", "env"] }
+ctrlc = { version = "3", features = ["termination"] }
+glob = "0.3"
+regex = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

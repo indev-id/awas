@@ -1,0 +1,11 @@
+# A single-page app: every address answers with the same page.
+:80 {
+	log {
+		output file /logs/access.log {
+			mode 0644
+		}
+	}
+	root * /usr/share/caddy
+	try_files {path} /index.html
+	file_server
+}

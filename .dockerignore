@@ -1,0 +1,6 @@
+/target
+*.db
+*.db-journal
+/awas.toml
+.DS_Store
+.git

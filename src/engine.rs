@@ -1,0 +1,229 @@
+//! Scoring. Each source has at most one open incident, whose score grows with every signal
+//! and fades with time.
+//!
+//! Attempts alone never score above [`ATTEMPT_CAP`]: "critical" always means there is evidence
+//! that something worked.
+
+use crate::detect::Signal;
+use crate::rules::Rules;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+pub const ATTEMPT_CAP: f64 = 79.0;
+/// An incident ends after a day without signals.
+const QUIET: i64 = 86_400;
+const MAX_OPEN: usize = 20_000;
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, clap::ValueEnum,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+
+impl Level {
+    pub const ALL: [Self; 4] = [Self::Critical, Self::High, Self::Medium, Self::Low];
+
+    pub fn of(score: f64) -> Self {
+        match score {
+            s if s >= 80.0 => Self::Critical,
+            s if s >= 50.0 => Self::High,
+            s if s >= 20.0 => Self::Medium,
+            _ => Self::Low,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Critical => "critical",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Hit {
+    pub count: u64,
+    pub points: f64,
+    pub last: i64,
+    pub sample: String,
+    /// The strongest evidence this rule gave.
+    #[serde(default)]
+    pub floor: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Incident {
+    pub id: i64,
+    pub source: String,
+    pub first_seen: i64,
+    pub last_seen: i64,
+    /// Highest score reached. The level follows it, so an alert never loses its incident.
+    pub score: f64,
+    pub level: Level,
+    pub events: u64,
+    pub rules: BTreeMap<String, Hit>,
+    pub targets: BTreeSet<String>,
+    /// Evidence that something worked: minimum score and reason.
+    pub evidence: Vec<(f64, String)>,
+    /// The highest level each channel was told about.
+    #[serde(default)]
+    pub notified: BTreeMap<String, Level>,
+}
+
+impl Incident {
+    /// Adds a signal. `half_life` is in seconds.
+    fn add(&mut self, signal: &Signal, points: f64, cap: f64, half_life: f64) {
+        self.events += 1;
+        self.first_seen = self.first_seen.min(signal.ts);
+        self.last_seen = self.last_seen.max(signal.ts);
+        let fade = |points: f64, last: i64, now: i64| {
+            let age = (now - last).max(0) as f64;
+            points * 0.5_f64.powf(age / half_life)
+        };
+        let hit = self.rules.entry(signal.rule.to_string()).or_default();
+        let faded = fade(hit.points, hit.last, signal.ts);
+        hit.points = (faded + points * signal.weight).min(cap);
+        hit.last = hit.last.max(signal.ts);
+        hit.count += 1;
+        if !signal.sample.is_empty() {
+            hit.sample.clone_from(&signal.sample);
+        }
+        if !signal.target.is_empty() && self.targets.len() < 10 {
+            self.targets.insert(signal.target.clone());
+        }
+        if let Some((score, _)) = &signal.floor {
+            hit.floor = hit.floor.max(*score);
+        }
+        if let Some(evidence) = &signal.floor
+            && !self.evidence.contains(evidence)
+        {
+            // Strongest first, so a flood of weak evidence cannot push it out.
+            self.evidence.push(evidence.clone());
+            self.evidence.sort_by(|a, b| b.0.total_cmp(&a.0));
+            self.evidence.truncate(10);
+        }
+        let now = self.last_seen;
+        let sum: f64 = self
+            .rules
+            .values()
+            .map(|h| fade(h.points, h.last, now))
+            .sum();
+        let floor = self
+            .evidence
+            .iter()
+            .map(|(score, _)| *score)
+            .fold(0.0, f64::max);
+        self.score = self.score.max(sum.min(ATTEMPT_CAP)).max(floor);
+        self.level = Level::of(self.score);
+    }
+}
+
+pub struct Engine {
+    half_life: f64,
+    next_id: i64,
+    open: HashMap<String, Incident>,
+    changed: BTreeSet<String>,
+}
+
+impl Engine {
+    pub fn new(half_life_minutes: f64, next_id: i64, open: Vec<Incident>) -> Self {
+        Self {
+            half_life: half_life_minutes * 60.0,
+            next_id,
+            open: open.into_iter().map(|i| (i.source.clone(), i)).collect(),
+            changed: BTreeSet::new(),
+        }
+    }
+
+    /// Scores a signal. Returns an incident that this signal pushed out, to be saved.
+    pub fn apply(&mut self, signal: &Signal, rules: &Rules) -> Option<Incident> {
+        let rule = rules.get(&signal.rule)?;
+        if rule.points == 0.0 {
+            return None; // Switched off.
+        }
+        let mut finished = None;
+        if self
+            .open
+            .get(&signal.source)
+            .is_some_and(|i| signal.ts - i.last_seen > QUIET)
+        {
+            finished = self.open.remove(&signal.source);
+        }
+        let incident = self.open.entry(signal.source.clone()).or_insert_with(|| {
+            let id = self.next_id;
+            self.next_id += 1;
+            Incident {
+                id,
+                source: signal.source.clone(),
+                first_seen: signal.ts,
+                last_seen: signal.ts,
+                score: 0.0,
+                level: Level::Low,
+                events: 0,
+                rules: BTreeMap::new(),
+                targets: BTreeSet::new(),
+                evidence: Vec::new(),
+                notified: BTreeMap::new(),
+            }
+        });
+        incident.add(signal, rule.points, rule.cap, self.half_life);
+        self.changed.insert(signal.source.clone());
+        finished
+    }
+
+    pub fn next_id(&self) -> i64 {
+        self.next_id
+    }
+
+    /// Incidents changed since the last call.
+    pub fn take_changed(&mut self) -> Vec<Incident> {
+        let changed = std::mem::take(&mut self.changed);
+        changed
+            .iter()
+            .filter_map(|source| self.open.get(source).cloned())
+            .collect()
+    }
+
+    pub fn mark_changed(&mut self, source: &str) {
+        self.changed.insert(source.to_string());
+    }
+
+    /// Drops what is over from memory; it stays in the database. Call after saving.
+    pub fn prune(&mut self, now: i64) {
+        self.open.retain(|_, i| now - i.last_seen <= QUIET);
+        if self.open.len() > MAX_OPEN {
+            let mut ranked: Vec<(Level, i64)> =
+                self.open.values().map(|i| (i.level, i.last_seen)).collect();
+            ranked.sort_unstable();
+            let cut = ranked[ranked.len() - MAX_OPEN / 2];
+            self.open.retain(|_, i| (i.level, i.last_seen) >= cut);
+        }
+    }
+
+    pub fn open_mut(&mut self) -> impl Iterator<Item = &mut Incident> {
+        self.open.values_mut()
+    }
+
+    /// Worst first.
+    pub fn into_ranked(self) -> Vec<Incident> {
+        let mut all: Vec<Incident> = self.open.into_values().collect();
+        rank(&mut all);
+        all
+    }
+}
+
+pub fn rank(incidents: &mut [Incident]) {
+    incidents.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then(b.last_seen.cmp(&a.last_seen))
+            .then(a.id.cmp(&b.id))
+    });
+}

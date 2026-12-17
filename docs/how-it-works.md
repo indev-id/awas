@@ -1,0 +1,62 @@
+# How awas works
+
+```
+log files, journald -> parse -> detect -> score -> save -> alert
+```
+
+## Incidents
+
+Alerts are about incidents, not lines. Each source has at most one open incident: an address,
+an attacked account (`account:root`) or a local user (`user:bob`). It ends after 24 quiet hours.
+
+IPv6 addresses are grouped by /64, because one customer owns that whole range.
+
+## The score
+
+| Level | Score | Meaning |
+| --- | --- | --- |
+| low | 0 to 19 | A probe or two |
+| medium | 20 to 49 | Persistent, and nothing suggests it works |
+| high | 50 to 79 | Several kinds of attack, or a possible exposure |
+| critical | 80 to 100 | **Evidence that something worked** |
+
+1. Every hit adds the rule's points, and double when the server answered 2xx.
+2. Each rule has a cap, so a thousand identical attempts are not a thousand times worse.
+3. Points halve every hour. The incident keeps its highest score.
+4. Attempts alone stop at 79.
+5. Evidence sets a minimum score: a password login after 10 or more failures, a new user after
+   such a login, a web shell in use after an exploit attempt, a new account with UID 0.
+
+`awas explain <ID>` shows this for one incident.
+
+## What it detects
+
+| Where | What |
+| --- | --- |
+| Web requests | SQL and NoSQL injection, cross-site scripting, path traversal, command injection, server-side request forgery, Log4Shell, Shellshock, other known exploit paths |
+| Web behaviour | Sensitive files, CMS probes, scanners, bursts of missing pages, web shells, login brute force and a login that follows it |
+| SSH | Brute force, many usernames, one account from many addresses, success after failures, root with a password, a new address |
+| Accounts | Denied sudo, first sudo, new users, administrator activity after a suspicious login |
+
+`awas rules` lists them with their MITRE ATT&CK technique.
+
+## What it cannot see
+
+- **POST bodies.** Access logs don't contain them, so most injection through forms is invisible.
+- **A failed web login that looks like a success.** awas knows 4xx answers and WordPress. A site
+  that answers a wrong password with 200 or a redirect hides brute force.
+- **Shell commands, new SSH keys, cron jobs, processes, databases.** Planned.
+- **Unknown exploits, abuse of business logic, phishing**, and theft through valid accounts.
+- **Anything after an attacker has root.** They can stop awas or edit the logs.
+
+awas is an early warning, not a firewall and not a replacement for updates.
+
+## Safety
+
+- It runs without root, opens no port, and sends nothing except your alerts.
+- Passwords, tokens and keys are removed before anything is stored. No pattern catches every
+  secret, so samples are also cut at 200 characters.
+- Unknown SSH usernames are not stored: people sometimes type their password there.
+- Control characters are removed, and addresses in alerts can't be clicked.
+- Lines, memory and the number of remembered sources are limited.
+- Positions and incidents are saved together, so a restart neither skips nor repeats lines.

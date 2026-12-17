@@ -1,0 +1,28 @@
+# awas configuration. All settings: docs/configuration.md
+
+server: {server}
+data_dir: {data_dir}
+
+sources:
+{sources}
+
+# Never score these: your office, uptime monitors, penetration testers.
+allowlist: []
+#  - 203.0.113.10
+#  - 10.0.0.0/8
+
+alerts:
+  min_level: high      # low, medium, high or critical
+  max_per_hour: 20     # critical alerts are always sent
+  digest_hour: 9       # daily summary, local time
+
+# Secrets come from environment variables. Test with: awas test-notify
+notifications: []
+#  - type: slack
+#    webhook_url: ${SLACK_WEBHOOK_URL}
+#  - type: telegram
+#    bot_token: ${TELEGRAM_BOT_TOKEN}
+#    chat_id: "-1001234567890"
+#  - type: webhook
+#    url: https://example.com/awas
+#    bearer_token: ${AWAS_WEBHOOK_TOKEN}

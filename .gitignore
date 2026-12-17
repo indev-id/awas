@@ -1,0 +1,5 @@
+/target
+*.db
+*.db-journal
+/awas.yaml
+.DS_Store

@@ -1,0 +1,24 @@
+# awas.yaml needs `data_dir: /data`. journald cannot be read from a container, so this suits
+# servers that write log files.
+services:
+  awas:
+    image: indevid/awas:latest
+    restart: unless-stopped
+    hostname: my-server   # shown in alerts, unless awas.yaml sets `server`
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    group_add: ["4"]      # "adm", which may read logs on Debian and Ubuntu
+    environment:
+      TZ: Asia/Jakarta    # must match the server: syslog times have no zone
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./awas.yaml:/etc/awas/awas.yaml:ro
+      - /usr/share/zoneinfo:/usr/share/zoneinfo:ro
+      - /var/log:/var/log:ro
+      - awas-data:/data
+
+volumes:
+  awas-data:

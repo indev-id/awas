@@ -1,0 +1,51 @@
+2026-12-16T02:01:40.000000+00:00 web-1 sshd[1100]: Accepted publickey for maya from 203.0.113.5 port 5000 ssh2: ED25519 SHA256:AAAA
+2026-12-16T02:02:10.000000+00:00 web-1 sudo[1130]:     maya : TTY=pts/0 ; PWD=/home/maya ; USER=root ; COMMAND=/usr/bin/apt update
+2026-12-16T02:10:00.000000+00:00 web-1 sshd[1600]: Invalid user admin from 192.0.2.201 port 3000
+2026-12-16T02:10:01.000000+00:00 web-1 sshd[1601]: Failed password for invalid user admin from 192.0.2.201 port 3000 ssh2
+2026-12-16T02:10:09.000000+00:00 web-1 sshd[1609]: Invalid user oracle from 192.0.2.201 port 3001
+2026-12-16T02:10:10.000000+00:00 web-1 sshd[1610]: Failed password for invalid user oracle from 192.0.2.201 port 3001 ssh2
+2026-12-16T02:10:18.000000+00:00 web-1 sshd[1618]: Invalid user test from 192.0.2.201 port 3002
+2026-12-16T02:10:19.000000+00:00 web-1 sshd[1619]: Failed password for invalid user test from 192.0.2.201 port 3002 ssh2
+2026-12-16T02:10:27.000000+00:00 web-1 sshd[1627]: Invalid user pi from 192.0.2.201 port 3003
+2026-12-16T02:10:28.000000+00:00 web-1 sshd[1628]: Failed password for invalid user pi from 192.0.2.201 port 3003 ssh2
+2026-12-16T02:10:36.000000+00:00 web-1 sshd[1636]: Invalid user git from 192.0.2.201 port 3004
+2026-12-16T02:10:37.000000+00:00 web-1 sshd[1637]: Failed password for invalid user git from 192.0.2.201 port 3004 ssh2
+2026-12-16T02:10:45.000000+00:00 web-1 sshd[1645]: Invalid user x7! from 192.0.2.201 port 3005
+2026-12-16T02:10:46.000000+00:00 web-1 sshd[1646]: Failed password for invalid user x7! from 192.0.2.201 port 3005 ssh2
+2026-12-16T03:06:40.000000+00:00 web-1 sshd[1004]: Failed password for deploy from 198.51.100.23 port 40000 ssh2
+2026-12-16T03:06:43.000000+00:00 web-1 sshd[1007]: Failed password for deploy from 198.51.100.23 port 40001 ssh2
+2026-12-16T03:06:46.000000+00:00 web-1 sshd[1010]: Failed password for deploy from 198.51.100.23 port 40002 ssh2
+2026-12-16T03:06:49.000000+00:00 web-1 sshd[1013]: Failed password for deploy from 198.51.100.23 port 40003 ssh2
+2026-12-16T03:06:52.000000+00:00 web-1 sshd[1016]: Failed password for deploy from 198.51.100.23 port 40004 ssh2
+2026-12-16T03:06:55.000000+00:00 web-1 sshd[1019]: Failed password for deploy from 198.51.100.23 port 40005 ssh2
+2026-12-16T03:06:58.000000+00:00 web-1 sshd[1022]: Failed password for deploy from 198.51.100.23 port 40006 ssh2
+2026-12-16T03:07:01.000000+00:00 web-1 sshd[1025]: Failed password for deploy from 198.51.100.23 port 40007 ssh2
+2026-12-16T03:07:04.000000+00:00 web-1 sshd[1028]: Failed password for deploy from 198.51.100.23 port 40008 ssh2
+2026-12-16T03:07:07.000000+00:00 web-1 sshd[1031]: Failed password for deploy from 198.51.100.23 port 40009 ssh2
+2026-12-16T03:07:10.000000+00:00 web-1 sshd[1034]: Failed password for deploy from 198.51.100.23 port 40010 ssh2
+2026-12-16T03:07:13.000000+00:00 web-1 sshd[1037]: Failed password for deploy from 198.51.100.23 port 40011 ssh2
+2026-12-16T03:07:16.000000+00:00 web-1 sshd[1040]: Failed password for deploy from 198.51.100.23 port 40012 ssh2
+2026-12-16T03:07:19.000000+00:00 web-1 sshd[1043]: Failed password for deploy from 198.51.100.23 port 40013 ssh2
+2026-12-16T03:07:22.000000+00:00 web-1 sshd[1046]: Failed password for deploy from 198.51.100.23 port 40014 ssh2
+2026-12-16T03:07:25.000000+00:00 web-1 sshd[1049]: Failed password for deploy from 198.51.100.23 port 40015 ssh2
+2026-12-16T03:07:28.000000+00:00 web-1 sshd[1052]: Failed password for deploy from 198.51.100.23 port 40016 ssh2
+2026-12-16T03:07:31.000000+00:00 web-1 sshd[1055]: Failed password for deploy from 198.51.100.23 port 40017 ssh2
+2026-12-16T03:07:34.000000+00:00 web-1 sshd[1058]: Failed password for deploy from 198.51.100.23 port 40018 ssh2
+2026-12-16T03:07:37.000000+00:00 web-1 sshd[1061]: Failed password for deploy from 198.51.100.23 port 40019 ssh2
+2026-12-16T03:07:40.000000+00:00 web-1 sshd[1064]: Failed password for deploy from 198.51.100.23 port 40020 ssh2
+2026-12-16T03:07:43.000000+00:00 web-1 sshd[1067]: Failed password for deploy from 198.51.100.23 port 40021 ssh2
+2026-12-16T03:07:46.000000+00:00 web-1 sshd[1070]: Failed password for deploy from 198.51.100.23 port 40022 ssh2
+2026-12-16T03:07:49.000000+00:00 web-1 sshd[1073]: Failed password for deploy from 198.51.100.23 port 40023 ssh2
+2026-12-16T03:07:52.000000+00:00 web-1 sshd[1076]: Failed password for deploy from 198.51.100.23 port 40024 ssh2
+2026-12-16T03:07:55.000000+00:00 web-1 sshd[1079]: Failed password for deploy from 198.51.100.23 port 40025 ssh2
+2026-12-16T03:07:58.000000+00:00 web-1 sshd[1082]: Failed password for deploy from 198.51.100.23 port 40026 ssh2
+2026-12-16T03:08:01.000000+00:00 web-1 sshd[1085]: Failed password for deploy from 198.51.100.23 port 40027 ssh2
+2026-12-16T03:08:04.000000+00:00 web-1 sshd[1088]: Failed password for deploy from 198.51.100.23 port 40028 ssh2
+2026-12-16T03:08:07.000000+00:00 web-1 sshd[1091]: Failed password for deploy from 198.51.100.23 port 40029 ssh2
+2026-12-16T03:08:10.000000+00:00 web-1 sshd[1094]: Failed password for deploy from 198.51.100.23 port 40030 ssh2
+2026-12-16T03:08:13.000000+00:00 web-1 sshd[1097]: Failed password for deploy from 198.51.100.23 port 40031 ssh2
+2026-12-16T03:08:16.000000+00:00 web-1 sshd[1100]: Failed password for deploy from 198.51.100.23 port 40032 ssh2
+2026-12-16T03:08:19.000000+00:00 web-1 sshd[1103]: Failed password for deploy from 198.51.100.23 port 40033 ssh2
+2026-12-16T03:08:30.000000+00:00 web-1 sshd[1114]: Accepted password for deploy from 198.51.100.23 port 41000 ssh2
+2026-12-16T03:09:00.000000+00:00 web-1 sudo[1144]:   deploy : TTY=pts/1 ; PWD=/ ; USER=root ; COMMAND=/usr/sbin/useradd -m -p hunter2 support2
+2026-12-16T03:09:01.000000+00:00 web-1 useradd[1145]: new user: name=support2, UID=1004, GID=1004, home=/home/support2, shell=/bin/bash, from=/dev/pts/1
