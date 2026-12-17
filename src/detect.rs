@@ -24,6 +24,11 @@ const BURST_PATHS: usize = 20;
 const LOGIN_WINDOW: i64 = 300;
 /// Requests to one script before it looks used rather than probed.
 const SHELL_USES: u32 = 3;
+/// Logins in an hour after which an address is shared by many people, such as an office.
+const SHARED_LOGINS: usize = 3;
+const MAX_SCRIPTS: usize = 1_000;
+/// The largest difference between two time zones is 26 hours.
+const ZONES: i64 = 26 * HOUR;
 /// Most addresses remembered at once, so a flood cannot fill the memory.
 const MAX_SOURCES: usize = 20_000;
 
@@ -108,7 +113,13 @@ struct SourceState {
     sprayed: bool,
     invalid_pending: bool,
     login_failures: VecDeque<i64>,
+    /// Logins that worked.
+    #[serde(default)]
+    logins: VecDeque<i64>,
     misses: VecDeque<(i64, u64)>,
+    /// When awas last heard of it, by its own clock. Logs can be in another time zone.
+    #[serde(default)]
+    seen: i64,
     attacked_web: bool,
     shells: BTreeMap<String, u32>,
 }
@@ -131,18 +142,29 @@ pub struct Detector {
     accounts: BTreeMap<String, BTreeMap<String, i64>>,
     compromises: Vec<Compromise>,
     /// Sizes of the home page. Many sites answer every unknown path with it.
-    home_sizes: VecDeque<u64>,
+    home: VecDeque<u64>,
+    /// Sizes of answers to probes, and up to three paths that had it.
+    probes: VecDeque<(u64, Vec<u64>)>,
+    /// Scripts in upload folders: who used it first and when, and whether others did too.
+    scripts: BTreeMap<u64, (u64, i64, bool)>,
+    #[serde(skip)]
+    now: i64,
 }
 
 #[expect(clippy::unwrap_used, reason = "constant pattern")]
 static LOGIN_PATH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)/(?:wp-login\.php|xmlrpc\.php|log[_-]?in|sign[_-]?in|sessions?|oauth/token|auth/token|token|authenticate)/?$",
+        r"(?i)/(?:wp-login\.php|xmlrpc\.php|log[_-]?in|sign[_-]?in|sessions?|authenticate)/?$",
     )
     .unwrap()
 });
 
 impl Detector {
+    /// Sets the clock. Without it, as in `awas scan`, nothing is forgotten.
+    pub fn at(&mut self, now: i64) {
+        self.now = now;
+    }
+
     pub fn observe(
         &mut self,
         record: &Record,
@@ -151,7 +173,7 @@ impl Detector {
         learning_hours: i64,
     ) -> Vec<Signal> {
         match record {
-            Record::Web(r) if !allow.contains(r.ip) => self.web(r, rules),
+            Record::Web(r) if !allow.contains(r.ip) => self.web(r, rules, learning_hours),
             Record::Auth(r) => self.auth(r, allow, learning_hours),
             _ => Vec::new(),
         }
@@ -169,42 +191,47 @@ impl Detector {
         }
         let state = self.sources.entry(key.to_string()).or_default();
         state.last = state.last.max(ts);
+        state.seen = self.now;
         state
     }
 
     /// Forgets what is too old to matter. Called before saving.
     pub fn prune(&mut self, now: i64) {
-        self.sources.retain(|_, s| s.last > now - 2 * HOUR);
-        self.compromises.retain(|c| c.ts > now - DAY);
+        self.sources
+            .retain(|_, s| s.last.max(s.seen) > now - 2 * HOUR);
+        self.compromises.retain(|c| c.ts > now - DAY - ZONES);
         self.accounts.retain(|_, ips| {
-            ips.retain(|_, ts| *ts > now - HOUR);
+            ips.retain(|_, ts| *ts > now - HOUR - ZONES);
             !ips.is_empty()
         });
     }
 
-    fn web(&mut self, r: &WebRecord, rules: &Rules) -> Vec<Signal> {
+    fn web(&mut self, r: &WebRecord, rules: &Rules, learning_hours: i64) -> Vec<Signal> {
         let key = source_key(r.ip);
         let path = url_path(&r.target);
-        if r.ok() && r.method == "GET" && matches!(path.as_str(), "/" | "/index.html") {
-            if !self.home_sizes.contains(&r.bytes) {
-                self.home_sizes.push_back(r.bytes);
+        let since = *self.learning_since.get_or_insert(r.ts);
+        let who = hash(&key);
+        // Without a query, because a visitor could choose the size with it.
+        if r.ok() && r.method == "GET" && matches!(r.target.as_str(), "/" | "/index.html") {
+            if !self.home.contains(&r.bytes) {
+                self.home.push_back(r.bytes);
             }
-            if self.home_sizes.len() > 16 {
-                self.home_sizes.pop_front();
+            if self.home.len() > 16 {
+                self.home.pop_front();
             }
         }
-        let home_page = self
-            .home_sizes
-            .iter()
-            .any(|size| size.abs_diff(r.bytes) <= 64);
-        let answered = r.ok() && !home_page;
         let matched = rules.match_web(r);
+        let answered =
+            r.ok() && (matched.is_empty() || r.method != "GET" || !self.is_usual_page(r, &path));
         let login = r.method == "POST" && LOGIN_PATH.is_match(&path);
         let missed = matches!(r.status, 403 | 404 | 410);
         if matched.is_empty() && !login && !missed {
             return Vec::new(); // Ordinary traffic costs no memory.
         }
 
+        let script = matched.iter().any(|rule| rule.id == "web.webshell") && answered;
+        let known_script = script && self.is_known_script(&path, who, r.ts);
+        let learned = r.ts >= since + learning_hours * HOUR;
         let state = self.source(&key, r.ts);
         let mut signals = Vec::new();
         // Cleaning costs time, so only for lines that are reported.
@@ -236,12 +263,13 @@ impl Detector {
                 if answered && (state.shells.len() < 10 || state.shells.contains_key(&shown_path)) {
                     let uses = state.shells.entry(shown_path.clone()).or_default();
                     *uses += 1;
-                    if *uses >= SHELL_USES {
-                        signal = if state.attacked_web {
-                            signal.floor(90.0, format!("{shown_path} answered {uses} times after exploit attempts from the same source"))
-                        } else {
-                            signal.floor(55.0, format!("{shown_path} answered {uses} times"))
-                        };
+                    // Sites have harmless scripts there too, such as thumb.php.
+                    if *uses >= SHELL_USES && state.attacked_web {
+                        let score = if known_script { 55.0 } else { 90.0 };
+                        signal = signal.floor(score, format!("{shown_path} keeps answering, after exploit attempts from the same source"));
+                    } else if *uses >= SHELL_USES && learned && !known_script {
+                        signal =
+                            signal.floor(55.0, format!("{shown_path} is new and keeps answering"));
                     }
                 }
             } else {
@@ -276,6 +304,7 @@ impl Detector {
 
         if login {
             trim(&mut state.login_failures, r.ts - LOGIN_WINDOW);
+            trim(&mut state.logins, r.ts - HOUR);
             let lower = path.to_lowercase();
             // WordPress answers a wrong password with 200 and a right one with a redirect.
             let failed = matches!(r.status, 400 | 401 | 403 | 422 | 429)
@@ -291,20 +320,57 @@ impl Detector {
                             .sample(shown),
                     );
                 }
-            } else if r.status < 400 && failures >= SUSPICIOUS_FAILURES {
-                state.login_failures.clear();
-                signals.push(
-                    Signal::new(r.ts, key, "web.login-after-failures")
-                        .floor(
-                            60.0,
-                            format!("a login succeeded after {failures} failures in 5 minutes"),
-                        )
+            } else if r.status < 400 {
+                let shared = state.logins.len() >= SHARED_LOGINS;
+                push(&mut state.logins, r.ts);
+                // Where many people log in, somebody always does after the failures of others.
+                if failures >= SUSPICIOUS_FAILURES && !shared {
+                    state.login_failures.clear();
+                    let reason =
+                        format!("a login succeeded after {failures} failures in 5 minutes");
+                    let signal = Signal::new(r.ts, key, "web.login-after-failures")
+                        .floor(60.0, reason)
                         .target(shown_path)
-                        .sample(shown),
-                );
+                        .sample(shown);
+                    signals.push(signal);
+                }
             }
         }
         signals
+    }
+
+    /// Whether this is the page that the site answers unknown paths with. It has the
+    /// size of the home page, or two other probes got the same size.
+    fn is_usual_page(&mut self, r: &WebRecord, path: &str) -> bool {
+        if self.home.contains(&r.bytes) {
+            return true;
+        }
+        let path = hash(path);
+        let Some((_, paths)) = self.probes.iter_mut().find(|(size, _)| *size == r.bytes) else {
+            self.probes.push_back((r.bytes, vec![path]));
+            if self.probes.len() > 64 {
+                self.probes.pop_front();
+            }
+            return false;
+        };
+        if paths.iter().filter(|p| **p != path).count() >= 2 {
+            return true;
+        }
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+        false
+    }
+
+    /// Whether somebody else used this script before, or it has been there for a day.
+    fn is_known_script(&mut self, path: &str, who: u64, ts: i64) -> bool {
+        let path = hash(path);
+        if self.scripts.len() >= MAX_SCRIPTS && !self.scripts.contains_key(&path) {
+            return true;
+        }
+        let (first, since, shared) = self.scripts.entry(path).or_insert((who, ts, false));
+        *shared |= *first != who || ts - *since >= DAY;
+        *shared
     }
 
     fn auth(&mut self, r: &AuthRecord, allow: &Allowlist, learning_hours: i64) -> Vec<Signal> {
@@ -357,7 +423,9 @@ impl Detector {
             ],
             AuthEvent::SudoRan { user, command } => {
                 let first = self.known_sudo.insert(user.clone());
-                let shown = sample(command);
+                // Arguments can contain passwords in too many forms to recognise them all.
+                let program = command.split_whitespace().next().unwrap_or_default();
+                let shown = format!("sudo {} (arguments hidden)", sample(program));
                 if let Some(c) = self
                     .compromises
                     .iter()
@@ -369,13 +437,13 @@ impl Detector {
                                 95.0,
                                 format!("{} ran sudo after a suspicious login", sample(user)),
                             )
-                            .sample(format!("sudo {shown}")),
+                            .sample(shown),
                     ];
                 }
                 if first && learned {
                     return vec![
                         Signal::new(ts, format!("user:{}", sample(user)), "host.first-sudo")
-                            .sample(format!("sudo {shown}")),
+                            .sample(shown),
                     ];
                 }
                 Vec::new()
@@ -473,8 +541,7 @@ impl Detector {
         let by_key = method == "publickey" || method == "hostbased";
         let text = format!("SSH login as {shown} with {}", sample(method));
         let mut signals = Vec::new();
-        let state = self.sources.entry(key.clone()).or_default();
-        state.last = state.last.max(ts);
+        let state = self.source(&key, ts);
         trim(&mut state.ssh_failures, ts - HOUR);
         let failures = state.ssh_failures.len();
         if failures >= SUSPICIOUS_FAILURES {

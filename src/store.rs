@@ -40,8 +40,12 @@ pub enum Received {
     Unknown,
 }
 
-/// Unscored messages per agent, so a hacked one cannot fill the disk.
-const MAX_PENDING: i64 = 100;
+/// Bytes of unscored findings per agent, so a hacked one cannot fill the disk.
+const MAX_PENDING: i64 = 4 << 20;
+/// Bytes of findings scored at once.
+const MAX_INBOX: usize = 4 << 20;
+/// Incidents kept. The least serious and oldest go first.
+const MAX_INCIDENTS: i64 = 50_000;
 
 pub struct Store {
     db: Connection,
@@ -234,7 +238,7 @@ impl Store {
             return Ok(Received::Unknown);
         };
         let pending: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM inbox WHERE agent = ?1",
+            "SELECT COALESCE(SUM(LENGTH(data)), 0) FROM inbox WHERE agent = ?1",
             [&name],
             |r| r.get(0),
         )?;
@@ -267,16 +271,23 @@ impl Store {
     }
 
     /// Findings from agents that are not scored yet, and the number of the last message.
-    pub fn inbox(&self) -> Result<(Vec<Signal>, i64)> {
+    /// `after` is the last one that was scored already.
+    pub fn inbox(&self, after: i64) -> Result<(Vec<Signal>, i64)> {
         let mut query = self
             .db
-            .prepare_cached("SELECT id, data FROM inbox ORDER BY id LIMIT 200")?;
-        let rows = query.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-        let (mut signals, mut last) = (Vec::new(), 0);
+            .prepare_cached("SELECT id, data FROM inbox WHERE id > ?1 ORDER BY id LIMIT 200")?;
+        let rows = query.query_map([after], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let (mut signals, mut last, mut size) = (Vec::new(), after, 0);
         for row in rows {
             let (id, data) = row?;
             signals.extend(serde_json::from_str::<Vec<Signal>>(&data)?);
             last = id;
+            size += data.len();
+            if size >= MAX_INBOX {
+                break;
+            }
         }
         Ok((signals, last))
     }
@@ -372,10 +383,25 @@ impl Store {
         Ok(())
     }
 
-    pub fn expire(&self, before: i64) -> Result<usize> {
-        Ok(self
+    /// Deletes old incidents. Those of level low go after a week, because there can be very many.
+    pub fn expire(&self, now: i64, days: i64) -> Result<()> {
+        let day = 86_400;
+        self.db.execute(
+            "DELETE FROM incidents WHERE last_seen < ?1 OR (level = 'low' AND last_seen < ?2)",
+            [now - days * day, now - days.min(7) * day],
+        )?;
+        let count: i64 = self
             .db
-            .execute("DELETE FROM incidents WHERE last_seen < ?1", [before])?)
+            .query_row("SELECT COUNT(*) FROM incidents", [], |r| r.get(0))?;
+        if count > MAX_INCIDENTS {
+            self.db.execute(
+                "DELETE FROM incidents WHERE id IN (SELECT id FROM incidents ORDER BY
+                 CASE level WHEN 'low' THEN 0 WHEN 'medium' THEN 1 WHEN 'high' THEN 2 ELSE 3 END,
+                 last_seen LIMIT ?1)",
+                [count - MAX_INCIDENTS],
+            )?;
+        }
+        Ok(())
     }
 }
 

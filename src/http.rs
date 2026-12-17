@@ -63,6 +63,11 @@ impl std::fmt::Display for Answered {
 
 impl std::error::Error for Answered {}
 
+/// Whether the other side did not like this message. Another one may work.
+pub fn refused(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(Answered(400 | 413 | 422)))
+}
+
 type Response = ureq::http::Response<ureq::Body>;
 
 fn finish(result: Result<Response, ureq::Error>) -> Result<Response> {

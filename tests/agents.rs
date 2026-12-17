@@ -1,6 +1,8 @@
 //! A main server and its agents, over real connections.
 #![expect(clippy::unwrap_used)]
 
+mod common;
+
 use awas::config::Config;
 use awas::detect::Signal;
 use awas::engine::{Incident, Level};
@@ -156,8 +158,8 @@ fn one_attacker_on_three_servers_is_one_incident() {
         Server::new(dir.path(), &main, "web-2"),
     );
     let (mut first, mut second) = (one.start(), two.start());
-    first.tick(now()).unwrap(); // Gets the settings.
-    second.tick(now()).unwrap();
+    first.tick(now()); // Gets the settings.
+    second.tick(now());
 
     one.log(&line("198.51.100.7", "Failed").repeat(12));
     one.log(&line("203.0.113.9", "Failed").repeat(50)); // Allowed on the main server only.
@@ -167,10 +169,10 @@ fn one_attacker_on_three_servers_is_one_incident() {
         &main.dir.join("auth.log"),
         &line("198.51.100.7", "Failed").repeat(3),
     );
-    first.tick(now()).unwrap();
-    second.tick(now()).unwrap();
-    hub.tick(now()).unwrap();
-    hub.tick(now()).unwrap();
+    first.tick(now());
+    second.tick(now());
+    hub.tick(now());
+    hub.tick(now());
 
     let all = main.incidents();
     assert_eq!(all.len(), 1, "{all:#?}");
@@ -211,24 +213,24 @@ fn nothing_is_lost_or_repeated_when_either_side_stops() {
 
     let mut agent = server.start();
     server.log(&line("198.51.100.7", "Failed").repeat(5));
-    agent.tick(now()).unwrap();
+    agent.tick(now());
     assert_eq!(server.waiting(), 1);
     drop(agent); // The agent restarts while the main server is down.
     server.log(&line("198.51.100.7", "Failed").repeat(7));
     let mut agent = server.start();
-    agent.tick(now()).unwrap();
+    agent.tick(now());
     assert_eq!(server.waiting(), 2);
 
     let hub = main.start();
-    agent.tick(now() + 120).unwrap();
+    agent.tick(now() + 120);
     assert_eq!(server.waiting(), 0);
     drop(hub); // Received but not scored yet.
     let mut hub = main.start();
-    hub.tick(now()).unwrap();
-    hub.tick(now()).unwrap();
+    hub.tick(now());
+    hub.tick(now());
     drop(hub);
     let mut hub = main.start();
-    hub.tick(now()).unwrap();
+    hub.tick(now());
     assert_eq!(main.incidents()[0].rules["ssh.bruteforce"].count, 12);
 }
 
@@ -249,7 +251,7 @@ fn a_repeated_report_counts_once() {
         assert!(matches!(reply, Reply::Accepted { last: 2, .. }));
     }
     report(&link, vec![signal(2), signal(3)]);
-    hub.tick(now()).unwrap();
+    hub.tick(now());
     assert_eq!(main.incidents()[0].events, 3);
 }
 
@@ -315,7 +317,7 @@ fn a_hacked_agent_stays_in_its_lane() {
             .map(|(i, s)| (i as i64 + 1, s))
             .collect(),
     );
-    hub.tick(now()).unwrap();
+    hub.tick(now());
 
     let all = main.incidents();
     let sources: Vec<&str> = all.iter().map(|i| i.source.as_str()).collect();
@@ -378,16 +380,17 @@ fn silence_is_reported_once_and_so_is_the_return() {
         dir.path(),
         &format!("notifications: [{{type: webhook, url: '{hook}'}}]"),
     );
+    append(&main.dir.join("auth.log"), "");
     let mut hub = main.start();
     let link = join(&main.code("web-1")).unwrap();
     main.code("never-joined");
     let start = now();
     for later in [0, 200, 290] {
-        hub.tick(start + later).unwrap();
+        hub.tick(start + later);
     }
     assert!(rx.try_recv().is_err(), "too early");
     for later in [400, 500, 4_000] {
-        hub.tick(start + later).unwrap();
+        hub.tick(start + later);
     }
     let alert = rx.recv().unwrap();
     assert!(
@@ -397,8 +400,57 @@ fn silence_is_reported_once_and_so_is_the_return() {
     std::thread::sleep(std::time::Duration::from_millis(1_100));
     report(&link, Vec::new());
     for _ in 0..3 {
-        hub.tick(now()).unwrap();
+        hub.tick(now());
     }
     assert!(rx.recv().unwrap().contains("web-1 reports again"));
     assert!(rx.try_recv().is_err(), "each alert is sent once");
+}
+
+#[test]
+fn a_hacked_agent_cannot_fill_the_main_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = Main::new(dir.path(), "");
+    let _hub = main.start();
+    let link = join(&main.code("web-1")).unwrap();
+    let big = |seq: i64| {
+        let mut signal = Signal::new(now(), format!("account:{}", "a".repeat(60)), "web.sqli");
+        signal.sample = "long ".repeat(100);
+        signal.target = "long ".repeat(100);
+        (seq, signal)
+    };
+    let mut busy = false;
+    for message in 0..60 {
+        let signals = (1..=200).map(|i| big(message * 200 + i)).collect();
+        busy |= matches!(report(&link, signals), Reply::Refused { .. });
+    }
+    assert!(busy);
+    let (signals, _) = main.store().inbox(0).unwrap();
+    assert!(signals.len() < 10_000, "{}", signals.len());
+    let too_many = (1..=201).map(|i| big(100_000 + i)).collect();
+    assert!(matches!(report(&link, too_many), Reply::Refused { .. }));
+}
+
+#[test]
+fn the_main_server_tells_when_an_agent_cannot_read_a_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, sent) = common::server(vec![(200, "x".into())]);
+    let hook = format!("notifications: [{{type: webhook, url: '{url}'}}]");
+    let main = Main::new(dir.path(), &hook);
+    append(&main.dir.join("auth.log"), "");
+    let mut hub = main.start();
+    let server = Server::new(dir.path(), &main, "web-1");
+    std::fs::remove_file(server.0.join("auth.log")).unwrap();
+    server.start().tick(now());
+    hub.tick(now());
+    hub.tick(now() + 250);
+    assert!(sent.try_recv().is_err());
+    // Silence is told after five minutes, so report again before.
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    main.store().set_silent("web-1", true).unwrap();
+    hub.tick(now() + 610);
+    let alert = sent.recv().unwrap();
+    assert!(
+        alert.contains("[BLIND]") && alert.contains("web-1: "),
+        "{alert}"
+    );
 }

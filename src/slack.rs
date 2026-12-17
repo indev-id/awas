@@ -4,6 +4,7 @@
 //! no mentions, links or formatting. Only awas itself writes in Slack's markup.
 
 use crate::engine::{Incident, Level, rank};
+use crate::net::is_cloudflare_source;
 use crate::notify::{defang, main_rule, place, shorten, verdict_text};
 use crate::rules::Rules;
 use crate::store::count_levels;
@@ -71,6 +72,12 @@ pub fn alert(incident: &Incident, rules: &Rules, server: &str) -> Value {
     let name = escape(main.map_or("Suspicious activity", |r| r.title.as_str()));
     let place = escape(&shorten(&defang(&place(incident, server)), 200));
 
+    let proxy = if is_cloudflare_source(&incident.source) {
+        " (Cloudflare, not the attacker; see `awas doctor`)"
+    } else {
+        ""
+    };
+
     let mut lines: Vec<String> = incident
         .evidence
         .iter()
@@ -91,7 +98,7 @@ pub fn alert(incident: &Incident, rules: &Rules, server: &str) -> Value {
 
     let mut blocks = vec![
         title(&format!("{} *{level}: {name}*", icon(incident.level))),
-        small(&format!("{} on {place}", code(&incident.source))),
+        small(&format!("{}{proxy} on {place}", code(&incident.source))),
         code_box(&lines),
         small(&format!(
             "Score: *{:.0}/100*   Events: *{}*   First seen: *{}*   Last seen: *{}*",

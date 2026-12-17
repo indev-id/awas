@@ -431,3 +431,116 @@ fn advice_follows_the_evidence() {
     let main = awas::notify::main_rule(find(&found, "198.51.100.1"), &rules).unwrap();
     assert_eq!(main.id, "web.sensitive-file");
 }
+
+#[test]
+fn a_leak_cannot_be_hidden_behind_the_home_page() {
+    let get = |at, ip, path: &str, bytes| web(at, ip, &format!("GET {path}"), 200, bytes, BROWSER);
+    let found = run(&[
+        get(0, "203.0.113.50", "/", 850),
+        get(1, "198.51.100.1", "/?s=AAAA", 812),
+        get(2, "198.51.100.1", "/.env", 812),
+    ]);
+    assert_eq!(find(&found, "198.51.100.1").level, Level::High);
+
+    // After a few different probes it is clear that everything gets the same answer.
+    let mut lines = vec![
+        get(0, "198.51.100.1", "/.env", 700),
+        get(1, "198.51.100.1", "/.git/config", 700),
+    ];
+    for (i, path) in ["/backup.sql", "/.aws/credentials", "/id_rsa"]
+        .iter()
+        .enumerate()
+    {
+        lines.push(get(10 + i as i64, "198.51.100.2", path, 700));
+    }
+    assert!(find(&run(&lines), "198.51.100.2").evidence.is_empty());
+}
+
+#[test]
+fn harmless_scripts_in_image_folders_are_not_web_shells() {
+    let get = |at: i64, ip: &str| web(at, ip, "GET /images/thumb.php?f=a.jpg", 200, 900, BROWSER);
+    let day = 86_400;
+    let lines: Vec<String> = (0..20)
+        .map(|i| get(i, "203.0.113.5"))
+        .chain((0..20).map(|i| get(3 * day + i, "203.0.113.6")))
+        .collect();
+    assert!(run(&lines).iter().all(|i| i.evidence.is_empty()));
+
+    // A script that appears later is another matter.
+    let mut lines = vec![get(0, "203.0.113.5")];
+    for i in 0..6 {
+        lines.push(web(
+            3 * day + i,
+            "198.51.100.1",
+            "POST /uploads/x.php",
+            200,
+            40 + i as u64,
+            BROWSER,
+        ));
+    }
+    let found = run(&lines);
+    let shell = find(&found, "198.51.100.1");
+    assert_eq!(
+        (shell.level, shell.evidence.len()),
+        (Level::High, 1),
+        "{shell:#?}"
+    );
+}
+
+#[test]
+fn shared_addresses_and_tokens_are_not_broken_into() {
+    let post = |at, path: &str, status| {
+        web(
+            at,
+            "203.0.113.5",
+            &format!("POST {path}"),
+            status,
+            10,
+            BROWSER,
+        )
+    };
+    // An office: people log in all the time, and some mistype.
+    let mut lines: Vec<String> = (0..5).map(|i| post(i * 60, "/login", 302)).collect();
+    for i in 0..12 {
+        lines.push(post(400 + i * 10, "/login", 401));
+    }
+    lines.push(post(530, "/login", 302));
+    let found = run(&lines);
+    assert!(
+        find(&found, "203.0.113.5").level < Level::High,
+        "{found:#?}"
+    );
+
+    // Expired tokens.
+    let mut lines: Vec<String> = (0..12).map(|i| post(i, "/oauth/token", 401)).collect();
+    lines.push(post(13, "/oauth/token", 200));
+    assert!(run(&lines).is_empty());
+}
+
+#[test]
+fn sudo_arguments_are_never_shown() {
+    let mut lines: Vec<String> = (0..12)
+        .map(|i| failed(i, "198.51.100.7", "deploy"))
+        .collect();
+    lines.push(auth(
+        20,
+        "sshd",
+        "Accepted password for deploy from 198.51.100.7 port 1 ssh2",
+    ));
+    for command in [
+        "/usr/bin/env DB_PASS=hunter2 app",
+        "/usr/bin/docker login -p hunter2",
+        "/usr/bin/mysql -e ALTER USER a IDENTIFIED BY 'hunter2'",
+        "/usr/bin/ldapsearch -w hunter2",
+    ] {
+        let text = format!("  deploy : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND={command}");
+        lines.push(auth(30, "sudo", &text));
+        let found = run(&lines);
+        let stored = serde_json::to_string(find(&found, "198.51.100.7")).unwrap();
+        let program = command.split(' ').next().unwrap();
+        assert!(
+            !stored.contains("hunter2") && stored.contains(program),
+            "{stored}"
+        );
+    }
+}

@@ -51,6 +51,8 @@ With agents, the same address on several servers is one incident. Accounts are k
 - **POST bodies.** Access logs don't contain them, so most injection through forms is invisible.
 - **A failed web login that looks like a success.** awas knows 4xx answers and WordPress. A site
   that answers a wrong password with 200 or a redirect hides brute force.
+- **Which page was sent.** Some sites answer every address with the same page. awas recognises that
+  by its size, but the first one or two probes may look like a leaked file.
 - **Shell commands, new SSH keys, cron jobs, processes, databases.** Planned.
 - **Unknown exploits, abuse of business logic, phishing**, and theft through valid accounts.
 - **Anything after an attacker has root.** They can stop awas or edit the logs.
@@ -67,9 +69,10 @@ awas is an early warning, not a firewall and not a replacement for updates.
     harmless name such as `id` or `file`.
   - **Everywhere:** passwords, tokens, known key formats, random-looking text, email addresses, and
     long numbers such as phone and card numbers are removed.
-  - **What can still get through:** a secret that looks like an ordinary word, inside attack code or
-    a sudo command. Samples are also cut at 200 characters.
+  - **sudo:** only the program is shown, never its arguments.
+  - **What can still get through:** a secret that looks like an ordinary word, inside attack code. Samples are also cut at 200 characters.
 - Unknown SSH usernames are not stored: people sometimes type their password there.
 - Control characters are removed, and addresses in alerts can't be clicked.
 - Lines, memory and the number of remembered sources are limited.
 - Positions and incidents are saved together, so a restart neither skips nor repeats lines.
+- With a full disk, awas keeps watching and alerting from memory, and tells you about the disk.

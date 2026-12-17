@@ -24,7 +24,8 @@ pub fn server(answers: Vec<(u16, String)>) -> (String, Receiver<String>) {
                 let length = head
                     .lines()
                     .find_map(|l| l.strip_prefix("content-length: "));
-                if n == 0 || sent.len() >= length.unwrap().trim().parse().unwrap() {
+                let length = length.map_or(0, |l| l.trim().parse().unwrap());
+                if n == 0 || sent.len() >= length {
                     break;
                 }
             }

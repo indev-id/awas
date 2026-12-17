@@ -14,6 +14,8 @@ pub const ATTEMPT_CAP: f64 = 79.0;
 /// An incident ends after a day without signals.
 const QUIET: i64 = 86_400;
 const MAX_OPEN: usize = 20_000;
+/// An incident whose alert could not be sent yet is kept this long.
+const WAITING: i64 = 7 * 86_400;
 const SEVERAL_SERVERS: &str = "fleet.several-servers";
 
 #[derive(
@@ -63,6 +65,14 @@ pub struct Hit {
     pub floor: f64,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Told {
+    pub at: i64,
+    pub proofs: u64,
+    /// How many rules had evidence.
+    pub kinds: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Incident {
     pub id: i64,
@@ -80,9 +90,18 @@ pub struct Incident {
     pub servers: BTreeSet<String>,
     /// Evidence that something worked: minimum score and reason.
     pub evidence: Vec<(f64, String)>,
+    /// How often new evidence was found.
+    #[serde(default)]
+    pub proofs: u64,
     /// The highest level each channel was told about.
     #[serde(default)]
     pub notified: BTreeMap<String, Level>,
+    /// The evidence each channel was told about.
+    #[serde(default)]
+    pub told: BTreeMap<String, Told>,
+    /// There is an alert about evidence that could not be sent yet.
+    #[serde(default)]
+    pub waiting: bool,
     #[serde(default)]
     pub ai: Opinion,
 }
@@ -117,9 +136,13 @@ impl Incident {
             && !self.evidence.contains(&evidence)
         {
             // Strongest first, so a flood of weak evidence cannot push it out.
-            self.evidence.push(evidence);
-            self.evidence.sort_by(|a, b| b.0.total_cmp(&a.0));
-            self.evidence.truncate(10);
+            let full = self.evidence.len() >= 10;
+            if !full || self.evidence.last().is_some_and(|last| last.0 < evidence.0) {
+                self.proofs += 1;
+                self.evidence.push(evidence);
+                self.evidence.sort_by(|a, b| b.0.total_cmp(&a.0));
+                self.evidence.truncate(10);
+            }
         }
         let now = self.last_seen;
         let sum: f64 = self
@@ -134,6 +157,17 @@ impl Incident {
             .fold(0.0, f64::max);
         self.score = self.score.max(sum.min(ATTEMPT_CAP)).max(floor);
         self.level = Level::of(self.score);
+    }
+
+    /// How many rules found evidence that something worked.
+    pub fn kinds(&self) -> usize {
+        self.rules.values().filter(|hit| hit.floor > 0.0).count()
+    }
+
+    /// Whether it is over. Not before its alert was sent.
+    pub fn is_over(&self, now: i64) -> bool {
+        let quiet = now - self.last_seen;
+        quiet > if self.waiting { WAITING } else { QUIET }
     }
 }
 
@@ -164,7 +198,7 @@ impl Engine {
         if self
             .open
             .get(&signal.source)
-            .is_some_and(|i| signal.ts - i.last_seen > QUIET)
+            .is_some_and(|i| i.is_over(signal.ts))
         {
             finished = self.open.remove(&signal.source);
         }
@@ -183,7 +217,10 @@ impl Engine {
                 targets: BTreeSet::new(),
                 servers: BTreeSet::new(),
                 evidence: Vec::new(),
+                proofs: 0,
                 notified: BTreeMap::new(),
+                told: BTreeMap::new(),
+                waiting: false,
                 ai: Opinion::default(),
             }
         });
@@ -207,13 +244,16 @@ impl Engine {
         self.next_id
     }
 
-    /// Incidents changed since the last call.
-    pub fn take_changed(&mut self) -> Vec<Incident> {
-        let changed = std::mem::take(&mut self.changed);
-        changed
+    /// Incidents that are not saved yet.
+    pub fn changed(&self) -> Vec<Incident> {
+        self.changed
             .iter()
             .filter_map(|source| self.open.get(source).cloned())
             .collect()
+    }
+
+    pub fn saved(&mut self) {
+        self.changed.clear();
     }
 
     pub fn mark_changed(&mut self, source: &str) {
@@ -222,13 +262,14 @@ impl Engine {
 
     /// Drops what is over from memory; it stays in the database. Call after saving.
     pub fn prune(&mut self, now: i64) {
-        self.open.retain(|_, i| now - i.last_seen <= QUIET);
+        self.open.retain(|_, i| !i.is_over(now));
         if self.open.len() > MAX_OPEN {
-            let mut ranked: Vec<(Level, i64)> =
-                self.open.values().map(|i| (i.level, i.last_seen)).collect();
+            // The id decides between thousands that came in the same second.
+            let key = |i: &Incident| (i.waiting, i.level, i.last_seen, i.id);
+            let mut ranked: Vec<_> = self.open.values().map(key).collect();
             ranked.sort_unstable();
             let cut = ranked[ranked.len() - MAX_OPEN / 2];
-            self.open.retain(|_, i| (i.level, i.last_seen) >= cut);
+            self.open.retain(|_, i| key(i) >= cut);
         }
     }
 

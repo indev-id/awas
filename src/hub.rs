@@ -12,7 +12,7 @@ use crate::text::{redact, sanitize};
 use anyhow::{Context, Result, bail};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -21,6 +21,8 @@ use std::time::Duration;
 
 const MAX_CONNECTIONS: usize = 32;
 const MAX_PER_ADDRESS: usize = 4;
+/// Extra connections for addresses where an agent has reported, so strangers cannot lock them out.
+const RESERVED: usize = 32;
 const CODE_VALID: i64 = 86_400;
 const OLDEST: i64 = 30 * 86_400;
 
@@ -79,6 +81,7 @@ struct Shared {
     settings: Settings,
     allow: Allowlist,
     open: Mutex<HashMap<IpAddr, usize>>,
+    known: Mutex<HashSet<IpAddr>>,
     stop: AtomicBool,
 }
 
@@ -109,6 +112,7 @@ impl Hub {
             settings: settings(config)?,
             allow: Allowlist::new(&config.allowlist)?,
             open: Mutex::default(),
+            known: Mutex::default(),
             stop: AtomicBool::new(false),
         });
         let inner = Arc::clone(&shared);
@@ -163,8 +167,12 @@ struct Slot(Arc<Shared>, IpAddr);
 impl Slot {
     fn take(shared: &Arc<Shared>, ip: IpAddr) -> Option<Self> {
         let mut open = lock(&shared.open);
-        let free = open.values().sum::<usize>() < MAX_CONNECTIONS
-            && open.get(&ip).is_none_or(|n| *n < MAX_PER_ADDRESS);
+        let (total, each) = if lock(&shared.known).contains(&ip) {
+            (MAX_CONNECTIONS + RESERVED, RESERVED)
+        } else {
+            (MAX_CONNECTIONS, MAX_PER_ADDRESS)
+        };
+        let free = open.values().sum::<usize>() < total && open.get(&ip).is_none_or(|n| *n < each);
         free.then(|| {
             *open.entry(ip).or_default() += 1;
             Self(Arc::clone(shared), ip)
@@ -201,11 +209,11 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
             continue;
         };
         // Errors are the visitor's problem. Port scanners would fill the log with them.
-        let _ = std::thread::Builder::new().spawn(move || serve(stream, &slot.0));
+        let _ = std::thread::Builder::new().spawn(move || serve(stream, &slot.0, slot.1));
     }
 }
 
-fn serve(stream: TcpStream, shared: &Shared) -> Result<()> {
+fn serve(stream: TcpStream, shared: &Shared, ip: IpAddr) -> Result<()> {
     let connection = ServerConnection::new(Arc::clone(&shared.tls))?;
     let mut stream = StreamOwned::new(connection, Timed::new(stream));
     let request: Request = link::receive(&mut stream)?;
@@ -216,6 +224,12 @@ fn serve(stream: TcpStream, shared: &Shared) -> Result<()> {
             reason: "the main server has a problem; see its log".into(),
         }
     });
+    if matches!(reply, Reply::Accepted { .. }) {
+        let mut known = lock(&shared.known);
+        if known.len() < 1_000 {
+            known.insert(ip);
+        }
+    }
     link::send(&mut stream, &reply)?;
     stream.conn.send_close_notify();
     Ok(std::io::Write::flush(&mut stream)?)
@@ -246,6 +260,9 @@ fn answer(request: Request, shared: &Shared, now: i64) -> Result<Reply> {
             mut info,
             signals,
         }) => {
+            if signals.len() > link::BATCH {
+                return refused("too many findings at once");
+            }
             info.clock -= now;
             info.version = sanitize(&info.version, 20);
             info.sources = info

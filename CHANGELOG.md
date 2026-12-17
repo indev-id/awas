@@ -10,6 +10,20 @@
 - Optional AI with your own key: Jev gives a second opinion on unclear cases, and Claude or any
   OpenAI-style model explains incidents. It can raise a level to high when an attack probably worked, and never lower one
 - `sudo` without a terminal is recognised
+- A `[BLIND]` alert when awas can't read a log, doesn't understand it, sees a wrong time zone or
+  can't save. `status` returns an error code then, and `ping_url` stops
+- New evidence is told even when the level stays the same. Noise can't use up the alerts for a leak,
+  and one refused message no longer holds up the others
+- Alerts about evidence wait up to a week for a channel that is down
+- A full disk no longer stops awas
+- Logs of Docker and Kubernetes containers
+- Cloudflare's addresses are recognised, and not called the attacker
+- Fewer false alarms: scripts such as `thumb.php`, offices that share one address, expired tokens,
+  and sites that answer every address with one page
+- A leaked file can no longer be hidden by making the home page look the same size
+- Rotated logs that match a `*` are read once, with any naming scheme
+- Less memory when catching up, and less disk use during a flood
+- Arguments of `sudo` commands are never shown
 
 ## 0.1.0
 

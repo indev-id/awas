@@ -11,14 +11,14 @@ unnoticed.
 | `interval` | `5` | Seconds between checks |
 | `half_life_minutes` | `60` | Points halve after this long |
 | `learning_hours` | `24` | Known addresses and sudo users are learned first, not reported |
-| `retention_days` | `30` | Incidents older than this are deleted |
+| `retention_days` | `30` | Incidents older than this are deleted, those of level low after a week |
 | `allowlist` | `[]` | Addresses and ranges that are never scored |
 | `rules_dir` | none | Folder with your own rules |
 | `sources` | `[]` | See below |
 | `alerts.min_level` | `high` | `low`, `medium`, `high` or `critical` |
-| `alerts.max_per_hour` | `20` | Per channel; critical alerts are always sent |
+| `alerts.max_per_hour` | `20` | Per channel. Alerts with evidence have their own 20, and up to 100 critical ones are sent |
 | `alerts.digest_hour` | none | Local hour of the daily summary |
-| `alerts.ping_url` | none | Requested every minute while awas works |
+| `alerts.ping_url` | none | Requested every minute while awas works and can read everything |
 | `notifications` | `[]` | See below |
 | `agents` | none | Makes this a main server, see below |
 
@@ -37,7 +37,26 @@ Don't use `ssh` and `journald` together: the same login would count twice.
 
 Access logs need the standard `combined` format, or Caddy's JSON. **Behind a proxy or
 Cloudflare**, set up `real_ip` in nginx or `mod_remoteip` in Apache. Otherwise every visitor
-has the proxy's address. `awas doctor` warns about this.
+has the proxy's address. `awas doctor` warns about this, and so does an alert when the address
+belongs to Cloudflare.
+
+**Logs of containers** work too: awas understands the lines that Docker and Kubernetes write. Give
+the log of the web server's container, because the output of other programs is not an access log:
+
+```yaml
+sources:
+  - type: web        # Kubernetes
+    path: /var/log/containers/ingress-nginx-*.log
+  - type: web        # Docker: `docker inspect -f '{{.LogPath}}' <container>` shows the path
+    path: /var/lib/docker/containers/<id>/<id>-json.log
+```
+
+A Docker path changes when the container is created again, so a log file in a mounted folder is
+more reliable.
+
+**When awas can't read something** for ten minutes, you get a `[BLIND]` alert: a file is missing,
+most lines are not understood, the time zone is wrong, or the disk is full. `awas status` then also
+returns an error code, and `ping_url` is no longer requested. This works for agents' files too.
 
 ## Notifications
 
@@ -55,10 +74,11 @@ notifications:
     bearer_token: ${AWAS_WEBHOOK_TOKEN}   # optional
 ```
 
-Each channel hears about an incident once, and again when its level rises. A channel that fails
-is tried again later.
+Each channel hears about an incident once, and again when its level rises or there is new evidence.
+More evidence of the same kind is told once an hour at most. A channel that fails is tried again
+later, and evidence is kept for it up to a week.
 
-A webhook gets JSON with `version`, `type` (`incident`, `digest`, `agent` or `test`), `server` and
+A webhook gets JSON with `version`, `type` (`incident`, `digest`, `awas` or `test`), `server` and
 `text`. For incidents, `incident` has the same fields as `awas explain <ID> --json`. Parts of
 it are written by attackers: never run it, and treat it as data if you pass it to an AI.
 

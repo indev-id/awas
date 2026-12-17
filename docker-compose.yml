@@ -10,14 +10,12 @@ services:
     security_opt: ["no-new-privileges:true"]
     group_add: ["4"]      # "adm", which may read logs on Debian and Ubuntu
     # ports: ["7676:7676"]   # only on a main server with agents
-    environment:
-      TZ: Asia/Jakarta    # must match the server: syslog times have no zone
     env_file:
       - path: .env
         required: false
     volumes:
       - ./awas.yaml:/etc/awas/awas.yaml:ro
-      - /usr/share/zoneinfo:/usr/share/zoneinfo:ro
+      - /etc/localtime:/etc/localtime:ro   # syslog times have no zone
       - /var/log:/var/log:ro
       - awas-data:/data
 

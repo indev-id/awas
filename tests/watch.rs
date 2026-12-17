@@ -93,19 +93,19 @@ fn alerts_once_retries_and_survives_restart() {
     let (url, requests) = server(vec![500, 200]);
 
     let mut watcher = Watcher::new(config(dir.path(), Some(&url)), false, now).unwrap();
-    watcher.tick(now).unwrap();
+    watcher.tick(now);
     assert!(
         Watcher::new(config(dir.path(), None), false, now).is_err(),
         "two watchers on one database"
     );
     append(&log, &attack(now, 20));
-    watcher.tick(now + 5).unwrap();
+    watcher.tick(now + 5);
     assert_eq!(requests.iter().take(1).count(), 1); // Answered 500.
-    watcher.tick(now + 10).unwrap(); // Too early to try again.
+    watcher.tick(now + 10); // Too early to try again.
     drop(watcher);
 
     let mut watcher = Watcher::new(config(dir.path(), Some(&url)), false, now + 20).unwrap();
-    watcher.tick(now + 20).unwrap();
+    watcher.tick(now + 20);
     let request = requests.iter().next().unwrap();
     assert!(request.contains("uthorization: Bearer abc"), "{request}");
     assert!(
@@ -113,7 +113,7 @@ fn alerts_once_retries_and_survives_restart() {
         "{request}"
     );
     for i in 0..3 {
-        watcher.tick(now + 4_000 + i).unwrap();
+        watcher.tick(now + 4_000 + i);
     }
     drop(watcher);
 
@@ -139,13 +139,13 @@ fn remembers_failures_across_a_restart_and_finds_new_files() {
             .unwrap(),
     );
     let mut watcher = Watcher::new(config(dir.path(), None), false, now).unwrap();
-    watcher.tick(now).unwrap();
+    watcher.tick(now);
     append(&dir.path().join("auth-2.log"), failures);
-    watcher.tick(now + 5).unwrap();
+    watcher.tick(now + 5);
     drop(watcher);
     append(&dir.path().join("auth-2.log"), success);
     let mut watcher = Watcher::new(config(dir.path(), None), false, now + 9).unwrap();
-    watcher.tick(now + 10).unwrap();
+    watcher.tick(now + 10);
     drop(watcher);
     let store = Store::open_read_only(&dir.path().join("data/awas.db")).unwrap();
     assert_eq!(store.incidents_since(0).unwrap()[0].level, Level::Critical);

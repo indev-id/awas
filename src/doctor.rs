@@ -2,21 +2,27 @@
 
 use crate::config::{Config, Source};
 use crate::link::{Link, LinkState};
-use crate::net::is_private;
+use crate::net::{is_cloudflare, is_private, proxy};
 use crate::parse::{Format, Record, parse_line};
 use crate::render::Style;
 use crate::store::Store;
-use crate::watch::expand_path;
+use crate::watch::{Health, expand_path};
+use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
+
+/// `awas doctor | head` is not an error.
+macro_rules! say {
+    ($($text:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($text)*); }};
+}
 
 /// Prints the report. Returns whether everything configured works.
 pub fn run(config: &Config, now: i64, style: &Style) -> bool {
     let mut healthy = true;
     let mut note = |ok: bool, text: String| {
         healthy &= ok;
-        println!(
+        say!(
             "  {}  {text}",
             if ok {
                 style.good("ok ")
@@ -27,7 +33,7 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
     };
     let (mut ssh, mut web) = (false, false);
 
-    println!("{}", style.bold("Sources"));
+    say!("{}", style.bold("Sources"));
     if config.sources.is_empty() && config.agents.is_none() {
         note(false, "no sources configured".into());
     }
@@ -82,7 +88,7 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
                         ),
                     );
                     if !good {
-                        println!("       Use the standard 'combined' format for access logs.");
+                        say!("       Use the standard 'combined' format for access logs.");
                     }
                     if format == Format::Web {
                         web |= good
@@ -99,12 +105,13 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
                             }
                         })
                         .collect();
-                    if web_ips.len() >= 10 && web_ips.iter().all(|ip| is_private(*ip)) {
-                        note(
-                            false,
-                            format!("{name}: every visitor has a private address"),
-                        );
-                        println!(
+                    let count = |test: fn(std::net::IpAddr) -> bool| {
+                        web_ips.iter().filter(|ip| test(**ip)).count() as u64
+                    };
+                    let (private, cloudflare) = (count(is_private), count(is_cloudflare));
+                    if let Some(text) = proxy(web_ips.len() as u64, private, cloudflare) {
+                        note(false, format!("{name}: {text}"));
+                        say!(
                             "       awas sees your proxy, not the visitor. Set up real_ip (nginx) or mod_remoteip (Apache)."
                         );
                     }
@@ -113,9 +120,21 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
         }
     }
 
-    println!("\n{}", style.bold("Coverage"));
+    // This command may run as another user. What counts is what the running awas can read.
+    let store = Store::open_read_only(&config.database()).ok();
+    let health: BTreeMap<String, Health> = store
+        .as_ref()
+        .and_then(|s| s.meta("health").ok().flatten())
+        .unwrap_or_default();
+    for (name, health) in &health {
+        if let Some(error) = &health.error {
+            note(false, format!("the running awas says: {name}: {error}"));
+        }
+    }
+
+    say!("\n{}", style.bold("Coverage"));
     let see = |visible: bool, text: &str| {
-        println!(
+        say!(
             "  {}  {text}",
             if visible {
                 style.good("yes")
@@ -138,14 +157,13 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
         "shell commands, new SSH keys, cron jobs, processes, databases",
     );
 
-    println!("\n{}", style.bold("Alerts"));
+    say!("\n{}", style.bold("Alerts"));
     for name in &config.missing_env {
         note(
             false,
             format!("environment variable {name} is not set in this shell"),
         );
     }
-    let store = Store::open_read_only(&config.database()).ok();
     let link: Option<Link> = store.as_ref().and_then(|s| s.meta("link").ok().flatten());
     let state: LinkState = store
         .and_then(|s| s.meta("link_state").ok().flatten())
@@ -154,7 +172,7 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
         let text = format!("alerts come from the main server, {}", link.address);
         note(state.error.is_none(), state.error.unwrap_or(text));
     } else if config.notifications.is_empty() {
-        println!(
+        say!(
             "  {}",
             style.dim("no channel configured; incidents only appear in `awas status`")
         );
@@ -169,7 +187,7 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
         );
     }
     if running_as_root() {
-        println!(
+        say!(
             "\n{}",
             style.dim("You are root. `awas watch` does not need that; see packaging/awas.service.")
         );

@@ -15,7 +15,7 @@ const PROGRAMS: [&str; 6] = [
     "useradd",
     "adduser",
 ];
-const MAX_LINES: usize = 20_000;
+const MAX_LINES: usize = 5_000;
 
 pub struct Journal {
     pub cursor: Option<String>,
@@ -31,8 +31,7 @@ impl Journal {
     pub fn poll(&mut self) -> Result<(Vec<Record>, bool)> {
         if self.cursor.is_none() && !self.from_start {
             // Start at the end of the journal.
-            let (entries, _) = read(&["-n", "1"])?;
-            self.cursor = entries.last().and_then(cursor);
+            self.cursor = read(&["-n", "1"])?.cursor;
             return Ok((Vec::new(), false));
         }
         let mut args: Vec<String> = Vec::new();
@@ -43,15 +42,22 @@ impl Journal {
             args.push(format!("--after-cursor={cursor}"));
         }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let (entries, more) = read(&args)?;
-        if let Some(last) = entries.last().and_then(cursor) {
-            self.cursor = Some(last);
+        let found = read(&args)?;
+        if found.cursor.is_some() {
+            self.cursor = found.cursor;
         }
-        Ok((entries.iter().filter_map(record).collect(), more))
+        Ok((found.records, found.more))
     }
 }
 
-fn read(args: &[&str]) -> Result<(Vec<Value>, bool)> {
+#[derive(Default)]
+struct Found {
+    records: Vec<Record>,
+    cursor: Option<String>,
+    more: bool,
+}
+
+fn read(args: &[&str]) -> Result<Found> {
     let mut child = Command::new("journalctl")
         .args(["-o", "json", "--no-pager", "--quiet"])
         .args(args)
@@ -60,22 +66,25 @@ fn read(args: &[&str]) -> Result<(Vec<Value>, bool)> {
         .spawn()
         .context("cannot run journalctl")?;
     let stdout = child.stdout.take().context("no output from journalctl")?;
-    let mut entries = Vec::new();
+    let (mut found, mut entries) = (Found::default(), 0);
     for line in BufReader::new(stdout).lines() {
         if let Ok(value) = serde_json::from_str(&line?) {
-            entries.push(value);
+            entries += 1;
+            found.cursor = cursor(&value).or(found.cursor);
+            found.records.extend(record(&value));
         }
-        if entries.len() >= MAX_LINES {
+        if entries >= MAX_LINES {
             let _ = child.kill();
             let _ = child.wait();
-            return Ok((entries, true));
+            found.more = true;
+            return Ok(found);
         }
     }
     let status = child.wait()?;
-    if !status.success() && entries.is_empty() {
+    if !status.success() && entries == 0 {
         bail!("journalctl failed; is this user in the systemd-journal group?");
     }
-    Ok((entries, false))
+    Ok(found)
 }
 
 fn cursor(entry: &Value) -> Option<String> {

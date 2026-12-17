@@ -29,7 +29,7 @@ const MAX_MESSAGE: usize = 1 << 20;
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// An agent reports at least this often, also when nothing happened.
 pub const REPORT_EVERY: i64 = 30;
-const BATCH: usize = 200;
+pub const BATCH: usize = 200;
 /// Findings kept while the main server is away.
 const MAX_WAITING: usize = 50_000;
 const CODE_PREFIX: &str = "awas1-";

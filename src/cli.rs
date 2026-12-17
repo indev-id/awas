@@ -6,13 +6,13 @@ use crate::detect::Detector;
 use crate::engine::{Engine, Incident, Level, rank};
 use crate::hub::invite;
 use crate::link::{self, JoinCode, Link, LinkState};
-use crate::net::{Allowlist, is_private};
+use crate::net::{Allowlist, is_cloudflare, is_private, proxy};
 use crate::notify::Notifier;
 use crate::parse::{Format, Record, parse_line};
 use crate::render::{Style, ago, describe, explain, incident_table};
 use crate::rules::Rules;
 use crate::store::{Agent, Store, count_levels};
-use crate::watch::{HEARTBEAT, Health, Watcher};
+use crate::watch::{BLIND, HEARTBEAT, Health, Watcher};
 use crate::{doctor, render, tail};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -342,7 +342,8 @@ fn scan(
     let mut detector = Detector::default();
     let mut engine = Engine::new(config.half_life_minutes, 1, Vec::new());
     let mut incidents: Vec<Incident> = Vec::new();
-    let (mut lines, mut unknown, mut requests, mut private) = (0_u64, 0_u64, 0_u64, 0_u64);
+    let (mut lines, mut unknown) = (0_u64, 0_u64);
+    let (mut requests, mut private, mut cloudflare) = (0_u64, 0_u64, 0_u64);
     for file in files {
         let input: Box<dyn Read> = if file.as_os_str() == "-" {
             Box::new(std::io::stdin())
@@ -373,6 +374,7 @@ fn scan(
             if let Record::Web(r) = &record {
                 requests += 1;
                 private += u64::from(is_private(r.ip));
+                cloudflare += u64::from(is_cloudflare(r.ip));
             }
             for signal in detector.observe(&record, &rules, &allow, config.learning_hours) {
                 incidents.extend(engine.apply(&signal, &rules));
@@ -411,8 +413,10 @@ fn scan(
             );
         }
     }
-    if requests >= 10 && private == requests {
-        out += "\nNote: every visitor has a private address, so awas sees your proxy instead of the visitor.\n";
+    if let Some(text) = proxy(requests, private, cloudflare) {
+        out += &format!(
+            "\nNote: {text}, so awas sees your proxy instead of the visitor. See `awas doctor`.\n"
+        );
     }
     print(&out)
 }
@@ -595,7 +599,7 @@ fn watch(config: Config, once: bool, from_start: bool, now: i64) -> Result<()> {
         eprintln!("{connected}");
     }
     while !stop.load(Ordering::Relaxed) {
-        let more = watcher.tick(chrono::Utc::now().timestamp())?;
+        let more = watcher.tick(chrono::Utc::now().timestamp());
         if more {
             continue;
         }
@@ -629,8 +633,11 @@ fn status(config: &Config, hours: i64, as_json: bool, now: i64, style: &Style) -
     let counts = count_levels(&incidents);
     let limit = HEARTBEAT * 3 + 2 * i64::try_from(config.interval).unwrap_or(i64::MAX / 4);
     let online = now - heartbeat <= limit;
+    let blind = health
+        .values()
+        .any(|h| h.since.is_some_and(|since| now - since >= BLIND));
     // Scripts can use the exit code.
-    let code = if online {
+    let code = if online && !blind {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -659,7 +666,9 @@ fn status(config: &Config, hours: i64, as_json: bool, now: i64, style: &Style) -
         ))?;
         return Ok(code);
     }
-    let state = if online {
+    let state = if online && blind {
+        style.bad("online, but it cannot read everything")
+    } else if online {
         style.good("online")
     } else {
         style.bad("OFFLINE")
@@ -681,6 +690,10 @@ fn status(config: &Config, hours: i64, as_json: bool, now: i64, style: &Style) -
                 h.lines, h.unknown
             ),
             None => format!("{} lines since start", h.lines),
+        };
+        let detail = match h.last {
+            Some(last) => format!("{detail}, last one {}", ago(now - last)),
+            None => detail,
         };
         out += &format!("  {name}: {detail}\n");
     }

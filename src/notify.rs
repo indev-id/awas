@@ -2,8 +2,9 @@
 
 use crate::ai::Verdict;
 use crate::config::{Alerts, Channel};
-use crate::engine::{Hit, Incident, Level, rank};
+use crate::engine::{Hit, Incident, Level, Told, rank};
 use crate::http;
+use crate::net::is_cloudflare_source;
 use crate::render::{clock, describe};
 use crate::rules::{Rule, Rules};
 use crate::slack;
@@ -20,11 +21,20 @@ const HOUR: i64 = 3_600;
 /// After awas was down for long, old alerts below critical only appear in `status`.
 const STALE: i64 = 24 * HOUR;
 
+/// Telegram allows 4,096 characters.
+const MAX_TEXT: usize = 3_500;
+/// For critical alerts, in case a hacked agent invents them.
+const MAX_CRITICAL: usize = 100;
+
 #[derive(Default)]
 struct ChannelState {
-    sent: VecDeque<i64>,
+    /// When alerts were sent: attempts, evidence and critical. Each has its own limit, so noise
+    /// cannot use up the alerts for a real break-in.
+    sent: [VecDeque<i64>; 3],
     failures: u32,
     retry_at: i64,
+    /// Incidents whose alert the channel did not accept, and when to try again.
+    refused: HashMap<i64, i64>,
 }
 
 pub struct Notifier {
@@ -66,23 +76,36 @@ impl Notifier {
         }
         let mut due: Vec<&mut Incident> = incidents
             .filter(|i| i.level >= self.alerts.min_level)
-            .filter(|i| i.level == Level::Critical || now - i.last_seen < STALE)
-            .filter(|i| self.channels.iter().any(|(name, _)| is_due(i, name)))
+            .filter(|i| !i.evidence.is_empty() || now - i.last_seen < STALE)
+            .filter(|i| self.channels.iter().any(|(name, _)| is_due(i, name, now)))
             .collect();
-        due.sort_by(|a, b| b.score.total_cmp(&a.score));
+        due.sort_by(|a, b| {
+            let key = |i: &Incident| (!i.evidence.is_empty(), i.score);
+            key(b).partial_cmp(&key(a)).unwrap_or(Ordering::Equal)
+        });
         let mut changed = Vec::new();
         for incident in due {
             for (name, channel) in &self.channels {
-                if !is_due(incident, name) {
+                if !is_due(incident, name, now) {
                     continue;
                 }
                 let state = self.state.entry(name.clone()).or_default();
-                while state.sent.front().is_some_and(|t| *t <= now - HOUR) {
-                    state.sent.pop_front();
+                let (kind, limit) = match incident.level {
+                    Level::Critical => (2, MAX_CRITICAL.max(self.alerts.max_per_hour)),
+                    _ => (
+                        usize::from(!incident.evidence.is_empty()),
+                        self.alerts.max_per_hour,
+                    ),
+                };
+                let sent = &mut state.sent[kind];
+                while sent.front().is_some_and(|t| *t <= now - HOUR) {
+                    sent.pop_front();
                 }
-                let limited = state.sent.len() >= self.alerts.max_per_hour
-                    && incident.level < Level::Critical;
-                if limited || state.retry_at > now {
+                state.refused.retain(|_, retry| *retry > now);
+                if sent.len() >= limit
+                    || state.retry_at > now
+                    || state.refused.contains_key(&incident.id)
+                {
                     continue;
                 }
                 let text = alert_text(incident, rules, &self.server);
@@ -93,10 +116,21 @@ impl Notifier {
                 let blocks = || slack::alert(incident, rules, &self.server);
                 match send(&self.agent, channel, &text, &payload, blocks) {
                     Ok(()) => {
-                        state.sent.push_back(now);
+                        state.sent[kind].push_back(now);
                         state.failures = 0;
                         incident.notified.insert(name.clone(), incident.level);
+                        let told = Told {
+                            at: now,
+                            proofs: incident.proofs,
+                            kinds: incident.kinds(),
+                        };
+                        incident.told.insert(name.clone(), told);
                         changed.push(incident.source.clone());
+                    }
+                    // One bad message must not hold up the others, unless all are refused.
+                    Err(error) if http::refused(&error) && state.refused.len() < 5 => {
+                        state.refused.insert(incident.id, now + HOUR);
+                        eprintln!("{name}: alert {}: {error}; trying again later", incident.id);
                     }
                     Err(error) => {
                         state.failures += 1;
@@ -105,6 +139,12 @@ impl Notifier {
                         eprintln!("{name}: {error}; trying again in {} minutes", wait / 60);
                     }
                 }
+            }
+            let waiting = !incident.evidence.is_empty()
+                && self.channels.iter().any(|(n, _)| is_due(incident, n, now));
+            if incident.waiting != waiting {
+                incident.waiting = waiting;
+                changed.push(incident.source.clone());
             }
         }
         changed
@@ -133,11 +173,15 @@ impl Notifier {
     }
 }
 
-fn is_due(incident: &Incident, channel: &str) -> bool {
-    incident
-        .notified
-        .get(channel)
-        .is_none_or(|told| *told < incident.level)
+/// A higher level, or new evidence. More of the same kind is told once an hour at most.
+fn is_due(incident: &Incident, channel: &str, now: i64) -> bool {
+    let Some(level) = incident.notified.get(channel) else {
+        return true;
+    };
+    let told = incident.told.get(channel).cloned().unwrap_or_default();
+    *level < incident.level
+        || (incident.proofs > told.proofs
+            && (incident.kinds() > told.kinds || now - told.at >= HOUR))
 }
 
 fn send(
@@ -156,8 +200,7 @@ fn send(
             }
             body["blocks"] = blocks;
             let sent = http::post(agent, webhook_url, &[], &body);
-            let refused = |e: &anyhow::Error| matches!(e.downcast_ref(), Some(http::Answered(400)));
-            if sent.as_ref().is_err_and(refused) {
+            if sent.as_ref().is_err_and(http::refused) {
                 // A plain alert is better than none.
                 let body = json!({"text": body["text"], "unfurl_links": false});
                 return http::post(agent, webhook_url, &[], &body);
@@ -177,7 +220,13 @@ fn send(
                 .iter()
                 .map(|key| ("Authorization", key.as_str()))
                 .collect();
-            http::post(agent, url, &headers, payload)
+            let sent = http::post(agent, url, &headers, payload);
+            if sent.as_ref().is_err_and(http::refused) && payload.get("incident").is_some() {
+                let mut short = payload.clone();
+                short["incident"] = Value::Null;
+                return http::post(agent, url, &headers, &short);
+            }
+            sent
         }
     }
 }
@@ -205,14 +254,14 @@ pub fn alert_text(incident: &Incident, rules: &Rules, server: &str) -> String {
         place(incident, server),
         main.map_or("Suspicious activity", |r| r.title.as_str()),
     );
-    for (_, reason) in &incident.evidence {
-        let _ = writeln!(text, "! {}", defang(reason));
+    for (_, reason) in incident.evidence.iter().take(5) {
+        let _ = writeln!(text, "! {}", shorten(&defang(reason), 200));
     }
     let (first, last) = (clock(incident.first_seen), zoned(incident.last_seen));
     let _ = writeln!(
         text,
         "\nFrom: {}\nScore: {:.0} of 100, {} events",
-        defang(&incident.source),
+        origin(incident),
         incident.score,
         incident.events,
     );
@@ -228,10 +277,10 @@ pub fn alert_text(incident: &Incident, rules: &Rules, server: &str) -> String {
         let _ = writeln!(
             text,
             "\nAI explanation (can be wrong): {}",
-            defang(&explanation.summary)
+            shorten(&defang(&explanation.summary), 800)
         );
         for (i, step) in explanation.steps.iter().enumerate() {
-            let _ = writeln!(text, "{}. {}", i + 1, defang(step));
+            let _ = writeln!(text, "{}. {}", i + 1, shorten(&defang(step), 300));
         }
     }
     let mut hits: Vec<_> = incident.rules.iter().collect();
@@ -249,8 +298,8 @@ pub fn alert_text(incident: &Incident, rules: &Rules, server: &str) -> String {
     if let Some(verdict) = &incident.ai.verdict {
         let _ = writeln!(text, "AI classifier: {}", verdict_text(verdict));
     }
-    let _ = write!(text, "Details: awas explain {}", incident.id);
-    text
+    let end = format!("Details: awas explain {}", incident.id);
+    format!("{}\n\n{end}", shorten(text.trim_end(), MAX_TEXT))
 }
 
 /// With the time zone, because the reader may be in another one.
@@ -262,6 +311,16 @@ fn zoned(ts: i64) -> String {
                 .to_string()
         })
         .unwrap_or_default()
+}
+
+/// The source, and a warning when it is a proxy that stands for all visitors.
+pub(crate) fn origin(incident: &Incident) -> String {
+    let source = shorten(&defang(&incident.source), 100);
+    if is_cloudflare_source(&incident.source) {
+        format!("{source} (Cloudflare, not the attacker; see `awas doctor`)")
+    } else {
+        source
+    }
 }
 
 /// The servers where it was seen.
