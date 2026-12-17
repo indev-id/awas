@@ -157,7 +157,7 @@ ai:
     model: claude-opus-5-5
   classifier:
     api_key: ${TYPESAFE_API_KEY}
-  max_per_hour: 30   # for each of the two
+  max_per_hour: 5   # the default, for each of the two
 ```
 
 **3. Test the keys** with an invented incident, then restart awas:
@@ -195,9 +195,9 @@ less careful answers in our few tests.
   times each. Costs are for the middle one, with 30 days a month and without tax.
 - **How many a day** depends on your server. An incident can be asked about twice: at high, and
   again at critical. Jev is also asked about unclear medium ones, so expect more of those.
-- **The most it can cost** is set by `max_per_hour`. At 30 every hour, all month, Opus would cost
-  about $170 to $235. With `max_per_hour: 3` that is at most about $24. Alerts still arrive when
-  the limit is reached, only without the AI text. Set a spending limit at your provider too.
+- **The most it can cost** is set by `max_per_hour`. At the default of 5, every hour, all month,
+  Opus would cost about $28 to $40. Alerts still arrive when the limit is reached, only without
+  the AI text. Set a spending limit at your provider too.
 - **Prices change:** check [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing),
   [TypeSafe](https://typesafe.ai/pricing) and [OpenAI](https://developers.openai.com/api/docs/pricing).
 

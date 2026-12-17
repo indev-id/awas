@@ -111,7 +111,7 @@ ai:
     provider: anthropic
     api_key: ${ANTHROPIC_API_KEY}
     model: claude-opus-5-5           # the default
-  max_per_hour: 30                   # for each of the two
+  max_per_hour: 5                    # the default, for each of the two
 ```
 
 `provider: openai` works with OpenAI, OpenRouter, Ollama and other servers that speak the same

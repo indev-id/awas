@@ -20,6 +20,8 @@ const RAISE_TO: f64 = 55.0;
 /// attempts 0.54 and less. Being "targeted" does not count: the owner's own security scanner
 /// looks the same.
 const SURE: f64 = 0.7;
+/// Keeps the bill small during a long attack: about $40 a month at most with the default model.
+const MAX_PER_HOUR: usize = 5;
 /// Explanations per round, so many incidents at once don't hold up their alerts.
 const PER_ROUND: usize = 3;
 /// Ordinary background noise; nobody needs a second opinion on it.
@@ -220,7 +222,7 @@ impl Ai {
         if !self.is_on() {
             return Vec::new();
         }
-        let max = self.config.max_per_hour.unwrap_or(30);
+        let max = self.config.max_per_hour.unwrap_or(MAX_PER_HOUR);
         let mut changed = Vec::new();
         let mut explained = 0;
         let mut recent: Vec<&mut Incident> = incidents
