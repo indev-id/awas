@@ -28,7 +28,7 @@ const SHELL_USES: u32 = 3;
 const MAX_SOURCES: usize = 20_000;
 
 /// One suspicious thing, to be scored by the engine.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Signal {
     pub ts: i64,
     /// Who is scored: an address, `account:<name>` or `user:<name>`.
@@ -39,10 +39,20 @@ pub struct Signal {
     pub floor: Option<(f64, String)>,
     pub target: String,
     pub sample: String,
+    /// Where it happened. Empty when awas watches one server only.
+    #[serde(default)]
+    pub server: String,
+    /// How many equal findings this stands for.
+    #[serde(default = "one")]
+    pub count: u64,
+}
+
+fn one() -> u64 {
+    1
 }
 
 impl Signal {
-    fn new(ts: i64, source: String, rule: impl Into<Cow<'static, str>>) -> Self {
+    pub fn new(ts: i64, source: String, rule: impl Into<Cow<'static, str>>) -> Self {
         Self {
             ts,
             source,
@@ -51,6 +61,17 @@ impl Signal {
             floor: None,
             target: String::new(),
             sample: String::new(),
+            server: String::new(),
+            count: 1,
+        }
+    }
+
+    /// The text with the server's name in front, when there are several servers.
+    pub fn on_server(&self, text: &str) -> String {
+        if self.server.is_empty() {
+            text.to_string()
+        } else {
+            format!("{}: {text}", self.server)
         }
     }
 

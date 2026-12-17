@@ -354,6 +354,13 @@ rules:
     cap: 45
     advice: 'Blocking single addresses will not help. Disable password login for this account or restrict SSH by network.'
 
+  - id: fleet.several-servers
+    title: 'Attacks several of your servers'
+    attack: 'T1595'
+    points: 6
+    cap: 18
+    advice: 'Block this address on all servers, for example in the firewall of your provider.'
+
   - id: ssh.success-after-failures
     title: 'SSH login succeeded after many failures'
     attack: 'T1078'

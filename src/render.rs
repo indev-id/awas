@@ -170,6 +170,10 @@ pub fn explain(incident: &Incident, rules: &Rules, style: &Style) -> String {
         style.dim("Points fade with time; the incident keeps its highest score.")
     );
     out += &opinion(&incident.ai, style);
+    if !incident.servers.is_empty() {
+        let servers: Vec<&str> = incident.servers.iter().map(String::as_str).collect();
+        let _ = writeln!(out, "\n{}\n  {}", style.bold("Seen on"), servers.join(", "));
+    }
     if !incident.targets.is_empty() {
         let targets: Vec<&str> = incident.targets.iter().map(String::as_str).collect();
         let _ = writeln!(
@@ -236,6 +240,7 @@ pub fn describe(incident: &Incident, rules: &Rules) -> Value {
         "last_seen": incident.last_seen,
         "evidence": incident.evidence.iter().map(|(_, reason)| reason).collect::<Vec<_>>(),
         "targets": incident.targets,
+        "servers": incident.servers,
         "findings": findings,
         "ai": {"verdict": incident.ai.verdict, "explanation": incident.ai.explanation},
     })

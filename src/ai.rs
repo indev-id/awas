@@ -90,6 +90,10 @@ fn default_openai_url() -> String {
 }
 
 impl AiConfig {
+    pub fn is_set(&self) -> bool {
+        self.classifier.is_some() || self.explainer.is_some()
+    }
+
     pub fn check(&self) -> Result<()> {
         if let Some(c) = &self.classifier {
             http::check_url(&c.url, true).context("ai.classifier")?;
@@ -200,7 +204,7 @@ impl Ai {
     }
 
     pub fn is_on(&self) -> bool {
-        self.config.classifier.is_some() || self.config.explainer.is_some()
+        self.config.is_set()
     }
 
     /// Asks about incidents that reached a new level. Returns the changed sources.
@@ -298,21 +302,33 @@ pub fn facts(incident: &Incident, rules: &Rules) -> Value {
         Some(("user", _)) => "a local user account",
         _ => "one network address",
     };
+    // Server names stay here, so they are cut off again.
+    let plain = |text: &str| {
+        let own = text
+            .split_once(": ")
+            .filter(|(name, _)| incident.servers.contains(*name));
+        own.map_or(text, |(_, rest)| rest).to_string()
+    };
     let findings: Vec<Value> = incident
         .rules
         .iter()
         .map(|(id, hit)| {
             let title = rules.get(id).map_or(id.as_str(), |r| r.title.as_str());
-            json!({"finding": title, "times": hit.count, "last_example": redact(&hit.sample)})
+            json!({"finding": title, "times": hit.count, "last_example": redact(&plain(&hit.sample))})
         })
         .collect();
-    let evidence: Vec<&String> = incident.evidence.iter().map(|(_, reason)| reason).collect();
+    let evidence: Vec<String> = incident
+        .evidence
+        .iter()
+        .map(|(_, reason)| plain(reason))
+        .collect();
     json!({
         "source": source,
         "score_out_of_100": incident.score.round(),
         "level": incident.level,
         "minutes": (incident.last_seen - incident.first_seen) / 60,
         "events": incident.events,
+        "servers_affected": incident.servers.len().max(1),
         "evidence_that_something_worked": evidence,
         "findings": findings,
     })

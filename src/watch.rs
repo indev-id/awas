@@ -2,14 +2,17 @@
 
 use crate::ai::Ai;
 use crate::config::{Config, Source};
-use crate::detect::Detector;
+use crate::detect::{Detector, Signal};
 use crate::engine::Engine;
+use crate::http;
+use crate::hub::Hub;
 use crate::journal::Journal;
+use crate::link::{Link, Sender, Settings, merge};
 use crate::net::Allowlist;
 use crate::notify::{Notifier, digest_text};
 use crate::parse::{Format, Record, parse_line};
 use crate::rules::Rules;
-use crate::store::Store;
+use crate::store::{Save, Store};
 use crate::tail::{Position, Tail};
 use anyhow::{Context, Result, bail};
 use chrono::{Local, Timelike};
@@ -17,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::PathBuf;
+use std::time::Duration;
 
 const DAY: i64 = 86_400;
 /// The least often the heartbeat is written, to spare the disk on quiet servers.
@@ -44,6 +48,15 @@ pub struct Watcher {
     detector: Detector,
     notifier: Notifier,
     ai: Ai,
+    /// On a main server.
+    hub: Option<Hub>,
+    /// On an agent: findings go to the main server instead of being scored here.
+    sender: Option<Sender>,
+    web: ureq::Agent,
+    started: i64,
+    last_ping: i64,
+    ping_failed: bool,
+    retry_silent: i64,
     files: BTreeMap<String, LogFile>,
     journal: Option<Journal>,
     health: BTreeMap<String, Health>,
@@ -60,11 +73,9 @@ impl Watcher {
                 config.missing_env.join(", ")
             );
         }
-        if config.sources.is_empty() {
+        if config.sources.is_empty() && config.agents.is_none() {
             bail!("no sources configured; add at least one, or run `awas init`");
         }
-        let rules = Rules::load(config.rules_dir.as_deref())?;
-        let allow = Allowlist::new(&config.allowlist)?;
         std::fs::create_dir_all(&config.data_dir)
             .with_context(|| format!("cannot create {}", config.data_dir.display()))?;
         let lock =
@@ -76,6 +87,21 @@ impl Watcher {
             );
         }
         let mut store = Store::open(&config.database())?;
+        let link: Option<Link> = store.meta("link")?;
+        if link.is_some() && config.agents.is_some() {
+            bail!("this server has joined a main server, so it cannot accept agents itself");
+        }
+        let (rules, allow, sender) = match link {
+            Some(link) => {
+                let settings: Settings = store.meta("settings")?.unwrap_or_default();
+                let (rules, allow) = shared(&config, &settings)?;
+                (rules, allow, Some(Sender::new(link, &settings)))
+            }
+            None => {
+                let rules = Rules::load(config.rules_dir.as_deref())?;
+                (rules, Allowlist::new(&config.allowlist)?, None)
+            }
+        };
         let positions: BTreeMap<String, Position> = store.meta("positions")?.unwrap_or_default();
         let cursor: Option<String> = store.meta("journal_cursor")?.flatten();
         let detector: Detector = store.meta("detector")?.unwrap_or_default();
@@ -91,6 +117,10 @@ impl Watcher {
             .then(|| Journal::new(cursor, from_start));
         let notifier = Notifier::new(&config.notifications, &config.alerts, &config.server);
         let ai = Ai::new(&config.ai);
+        let hub = match &config.agents {
+            Some(agents) => Some(Hub::start(&config, agents.listen)?),
+            None => None,
+        };
         let mut watcher = Self {
             rules,
             allow,
@@ -99,6 +129,13 @@ impl Watcher {
             detector,
             notifier,
             ai,
+            hub,
+            sender,
+            web: http::agent(Duration::from_secs(10)),
+            started: now,
+            last_ping: 0,
+            ping_failed: false,
+            retry_silent: 0,
             journal,
             config,
             files: BTreeMap::new(),
@@ -117,11 +154,28 @@ impl Watcher {
         if self.journal.is_some() {
             names.push("journald");
         }
-        if names.is_empty() {
+        if names.is_empty() && self.config.sources.is_empty() {
+            "its agents only".into()
+        } else if names.is_empty() {
             "nothing yet; waiting for the files to appear".into()
         } else {
             names.join(", ")
         }
+    }
+
+    /// The other servers involved, for people.
+    pub fn connected(&self) -> Option<String> {
+        let hub = self
+            .hub
+            .as_ref()
+            .map(|h| format!("accepting agents on {}", h.address));
+        let sender = self.sender.as_ref();
+        hub.or(sender.map(|s| format!("reporting to the main server {}", s.address())))
+    }
+
+    /// Where agents connect.
+    pub fn listening(&self) -> Option<std::net::SocketAddr> {
+        self.hub.as_ref().map(|h| h.address)
     }
 
     /// Looks for log files, also new ones that start to match a `*`.
@@ -186,19 +240,39 @@ impl Watcher {
             }
         }
 
-        let busy = !records.is_empty();
-        let mut finished = Vec::new();
+        let mut signals = Vec::new();
         for record in records.iter().filter(|r| **r != Record::Other) {
             let hours = self.config.learning_hours;
-            for signal in self
-                .detector
-                .observe(record, &self.rules, &self.allow, hours)
-            {
-                finished.extend(self.engine.apply(&signal, &self.rules));
-            }
+            signals.extend(
+                self.detector
+                    .observe(record, &self.rules, &self.allow, hours),
+            );
         }
-        if busy || now - self.last_save >= HEARTBEAT {
-            self.save(finished, now)?;
+        let busy = !records.is_empty() || now - self.last_save >= HEARTBEAT;
+        if self.sender.is_some() {
+            if busy {
+                self.save(Vec::new(), &merge(signals), 0, now)?;
+            }
+            self.deliver(now)?;
+            self.ping(now);
+            return Ok(more);
+        }
+
+        let mut scored = 0;
+        if self.hub.is_some() {
+            for signal in &mut signals {
+                signal.server.clone_from(&self.config.server);
+            }
+            let (received, last) = self.store.inbox()?;
+            signals.extend(received);
+            scored = last;
+        }
+        let mut finished = Vec::new();
+        for signal in &signals {
+            finished.extend(self.engine.apply(signal, &self.rules));
+        }
+        if busy || scored > 0 {
+            self.save(finished, &[], scored, now)?;
         }
 
         // Saved before asking, so a slow answer cannot lose an incident.
@@ -218,11 +292,107 @@ impl Watcher {
             self.store.save(&changed, &[])?;
         }
         self.engine.prune(now);
+        self.check_agents(now)?;
         self.daily(now)?;
+        self.ping(now);
         Ok(more)
     }
 
-    fn save(&mut self, mut incidents: Vec<crate::engine::Incident>, now: i64) -> Result<()> {
+    fn deliver(&mut self, now: i64) -> Result<()> {
+        let Some(sender) = &mut self.sender else {
+            return Ok(());
+        };
+        let Some(settings) = sender.deliver(&mut self.store, &self.health, now)? else {
+            return Ok(());
+        };
+        // Rules for a newer awas may not work here. Then the old ones stay in use.
+        match shared(&self.config, &settings) {
+            Ok((rules, allow)) => {
+                (self.rules, self.allow) = (rules, allow);
+                self.store.set_meta("settings", &settings)?;
+                eprintln!("got the allowlist and rules of the main server");
+            }
+            Err(error) => eprintln!("cannot use the rules of the main server: {error:#}"),
+        }
+        Ok(())
+    }
+
+    /// Tells about agents that went silent, or came back.
+    fn check_agents(&mut self, now: i64) -> Result<()> {
+        let Some(config) = self
+            .config
+            .agents
+            .as_ref()
+            .filter(|_| now >= self.retry_silent)
+        else {
+            return Ok(());
+        };
+        for agent in self.store.agents()? {
+            let Some(seen) = agent.last_seen else {
+                continue;
+            };
+            // After a pause of this server, agents get time to report again.
+            let quiet = now - seen.max(self.started);
+            let silent = quiet >= config.silent_after_minutes * 60;
+            if silent == agent.silent {
+                continue;
+            }
+            if !silent && seen <= self.started {
+                continue;
+            }
+            let text = if silent {
+                format!(
+                    "[SILENT] {}: no report for {} minutes. The server, its network or awas is down, or someone stopped awas.",
+                    agent.name,
+                    (now - seen) / 60
+                )
+            } else {
+                format!("{} reports again.", agent.name)
+            };
+            eprintln!("{text}");
+            let results = self.notifier.broadcast("agent", &text);
+            for (name, result) in &results {
+                if let Err(error) = result {
+                    eprintln!("{name}: {error}");
+                }
+            }
+            if results.is_empty() || results.iter().any(|(_, r)| r.is_ok()) {
+                self.store.set_silent(&agent.name, silent)?;
+            } else {
+                self.retry_silent = now + 300;
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn ping(&mut self, now: i64) {
+        let Some(url) = self
+            .config
+            .alerts
+            .ping_url
+            .as_ref()
+            .filter(|_| now - self.last_ping >= 60)
+        else {
+            return;
+        };
+        self.last_ping = now;
+        let result = http::ping(&self.web, url);
+        if let Err(error) = &result
+            && !self.ping_failed
+        {
+            eprintln!("ping_url: {error}");
+        }
+        self.ping_failed = result.is_err();
+    }
+
+    fn save(
+        &mut self,
+        mut incidents: Vec<crate::engine::Incident>,
+        queue: &[Signal],
+        scored: i64,
+        now: i64,
+    ) -> Result<()> {
         self.detector.prune(now);
         incidents.extend(self.engine.take_changed());
         let positions: BTreeMap<&String, Position> = self
@@ -231,9 +401,12 @@ impl Watcher {
             .filter_map(|(name, f)| Some((name, f.tail.position()?)))
             .collect();
         let cursor = self.journal.as_ref().and_then(|j| j.cursor.as_ref());
-        self.store.save(
-            &incidents,
-            &[
+        self.store.save_all(&Save {
+            incidents: &incidents,
+            queue,
+            scored,
+            delivered: 0,
+            meta: &[
                 ("positions", serde_json::to_string(&positions)?),
                 ("journal_cursor", serde_json::to_string(&cursor)?),
                 ("detector", serde_json::to_string(&self.detector)?),
@@ -241,7 +414,7 @@ impl Watcher {
                 ("next_id", serde_json::to_string(&self.engine.next_id())?),
                 ("heartbeat", serde_json::to_string(&now)?),
             ],
-        )?;
+        })?;
         self.last_save = now;
         Ok(())
     }
@@ -261,7 +434,21 @@ impl Watcher {
             return Ok(());
         }
         let mut incidents = self.store.incidents_since(now - DAY)?;
-        let text = digest_text(&mut incidents, &self.rules, &self.config.server);
+        let mut text = digest_text(&mut incidents, &self.rules, &self.config.server);
+        let agents = self.store.agents()?;
+        if !agents.is_empty() {
+            let silent: Vec<&str> = agents
+                .iter()
+                .filter(|a| a.silent)
+                .map(|a| a.name.as_str())
+                .collect();
+            text += &format!("\nAgents: {}, silent: ", agents.len());
+            text += &if silent.is_empty() {
+                "none".to_string()
+            } else {
+                silent.join(", ")
+            };
+        }
         for (name, result) in self.notifier.broadcast("digest", &text) {
             if let Err(error) = result {
                 eprintln!("{name}: daily summary not sent: {error}");
@@ -269,6 +456,12 @@ impl Watcher {
         }
         self.store.set_meta("digest_day", &day)
     }
+}
+
+/// Rules and allowlist of an agent: those of the main server, and its own allowlist.
+fn shared(config: &Config, settings: &Settings) -> Result<(Rules, Allowlist)> {
+    let allow = [config.allowlist.as_slice(), &settings.allowlist].concat();
+    Ok((Rules::with(&settings.rules)?, Allowlist::new(&allow)?))
 }
 
 fn report(health: &mut Health, name: &str, error: &anyhow::Error) {

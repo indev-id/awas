@@ -5,6 +5,13 @@ x-client: &client
   command: sleep infinity
   init: true
 
+x-awas: &awas
+  image: awas-lab-awas
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  group_add: ["4"]
+
 services:
   ssh:
     <<: *client
@@ -31,13 +38,10 @@ services:
     init: true
     volumes: ["./hook.py:/hook.py:ro"]
     networks: { lab: { ipv4_address: 172.31.99.6 } }
+  # One awas that watches everything itself.
   awas:
-    image: awas-lab-awas
+    <<: *awas
     build: { context: ../.. }
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    group_add: ["4"]
     volumes:
       - ./awas.yaml:/etc/awas/awas.yaml:ro
       - ssh-logs:/logs/ssh:ro
@@ -46,6 +50,26 @@ services:
       - caddy-logs:/logs/caddy:ro
       - data:/data
     networks: { lab: { ipv4_address: 172.31.99.7 } }
+  # The same logs again: a main server without logs of its own, and two agents.
+  main:
+    <<: *awas
+    volumes: ["./main.yaml:/etc/awas/awas.yaml:ro", "main-data:/data"]
+    networks: { lab: { ipv4_address: 172.31.99.20 } }
+  agent-ssh:
+    <<: *awas
+    profiles: [agents]
+    volumes: ["./agent-ssh.yaml:/etc/awas/awas.yaml:ro", "ssh-logs:/logs/ssh:ro", "agent-ssh-data:/data"]
+    networks: { lab: { ipv4_address: 172.31.99.21 } }
+  agent-web:
+    <<: *awas
+    profiles: [agents]
+    volumes:
+      - ./agent-web.yaml:/etc/awas/awas.yaml:ro
+      - nginx-logs:/logs/nginx:ro
+      - apache-logs:/logs/apache:ro
+      - caddy-logs:/logs/caddy:ro
+      - agent-web-data:/data
+    networks: { lab: { ipv4_address: 172.31.99.22 } }
 
   visitor:  { <<: *client, networks: { lab: { ipv4_address: 172.31.99.10 } } }
   maya:     { <<: *client, networks: { lab: { ipv4_address: 172.31.99.11 } } }
@@ -59,4 +83,4 @@ networks:
   lab:
     internal: true
     ipam: { config: [{ subnet: 172.31.99.0/24 }] }
-volumes: { ssh-logs: {}, nginx-logs: {}, apache-logs: {}, caddy-logs: {}, data: {} }
+volumes: { ssh-logs: {}, nginx-logs: {}, apache-logs: {}, caddy-logs: {}, data: {}, main-data: {}, agent-ssh-data: {}, agent-web-data: {} }

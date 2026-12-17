@@ -70,20 +70,15 @@ pub struct Rules {
 
 impl Rules {
     pub fn load(dir: Option<&Path>) -> Result<Self> {
+        Self::with(&files(dir)?)
+    }
+
+    /// The built-in rules plus custom ones, given as file name and content.
+    pub fn with(files: &[(String, String)]) -> Result<Self> {
         let mut by_id = BTreeMap::new();
         add(&mut by_id, DEFAULT).context("built-in rules")?;
-        if let Some(dir) = dir {
-            let entries = std::fs::read_dir(dir)
-                .with_context(|| format!("cannot read rules_dir {}", dir.display()))?;
-            let mut paths = entries.map(|e| Ok(e?.path())).collect::<Result<Vec<_>>>()?;
-            paths.sort();
-            for path in paths {
-                if path.extension().is_some_and(|e| e == "yaml" || e == "yml") {
-                    let text = std::fs::read_to_string(&path)
-                        .with_context(|| format!("cannot read {}", path.display()))?;
-                    add(&mut by_id, &text).with_context(|| path.display().to_string())?;
-                }
-            }
+        for (name, text) in files {
+            add(&mut by_id, text).with_context(|| name.clone())?;
         }
         let mut sets = Vec::new();
         for field in FIELDS {
@@ -191,6 +186,24 @@ fn sample_record(rule: &Rule, sample: &str) -> WebRecord {
         _ => record.target = sample.into(),
     }
     record
+}
+
+/// The files in `rules_dir`, in the order in which they count.
+pub fn files(dir: Option<&Path>) -> Result<Vec<(String, String)>> {
+    let Some(dir) = dir else {
+        return Ok(Vec::new());
+    };
+    let entries = std::fs::read_dir(dir)
+        .with_context(|| format!("cannot read rules_dir {}", dir.display()))?;
+    let mut paths = entries.map(|e| Ok(e?.path())).collect::<Result<Vec<_>>>()?;
+    paths.retain(|p| p.extension().is_some_and(|e| e == "yaml" || e == "yml"));
+    paths.sort();
+    let read = |path: std::path::PathBuf| {
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        Ok((path.display().to_string(), text))
+    };
+    paths.into_iter().map(read).collect()
 }
 
 fn add(by_id: &mut BTreeMap<String, Rule>, text: &str) -> Result<()> {

@@ -9,6 +9,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     group_add: ["4"]      # "adm", which may read logs on Debian and Ubuntu
+    # ports: ["7676:7676"]   # only on a main server with agents
     environment:
       TZ: Asia/Jakarta    # must match the server: syslog times have no zone
     env_file:

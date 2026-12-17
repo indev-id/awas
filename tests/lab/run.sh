@@ -4,14 +4,14 @@
 #   KEEP=1 sh tests/lab/run.sh   leave everything running
 set -eu
 cd "$(dirname "$0")"
-dc() { docker compose "$@"; }
+dc() { docker compose --profile agents "$@"; }
 [ -n "${KEEP:-}" ] || trap 'dc down -v --timeout 2 >/dev/null 2>&1' EXIT
 failed=0
 on() { who=$1; shift; dc exec -T "$who" sh -c "$*" </dev/null >/dev/null 2>&1 || true; }
 check() { # name, expected, actual
     if [ "$2" = "$3" ]; then echo "  ok    $1: $3"; else echo "  FAIL  $1: expected '$2', got '$3'"; failed=1; fi
 }
-ask() { dc exec -T awas awas status --json </dev/null | python3 -c "
+ask() { dc exec -T "${from:-awas}" awas status --json </dev/null | python3 -c "
 import json, sys
 d = json.load(sys.stdin); ip = '172.31.99.$1'
 i = next((i for i in d['incidents'] if i['source'] == ip), None)
@@ -21,8 +21,14 @@ SSH="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERR
 
 dc down -v --timeout 2 >/dev/null 2>&1 || true
 dc build -q
-dc up -d --quiet-pull >/dev/null 2>&1
-sleep 5
+dc up -d --quiet-pull ssh nginx apache caddy hook awas main visitor maya scanner prober intruder guesser late >/dev/null 2>&1
+sleep 4
+for name in agent-ssh agent-web; do
+    code=$(dc exec -T main awas agent add "$name" </dev/null | grep -o 'awas1-.*')
+    dc run --rm -T "$name" join "$code" </dev/null 2>/dev/null
+done
+dc up -d agent-ssh agent-web >/dev/null 2>&1
+sleep 4
 
 echo "Ordinary people"
 on visitor 'for i in $(seq 15); do for h in nginx apache caddy; do curl -s "http://$h/" "http://$h/?q=student+union+select+committee&page=$i"; done; done; curl -s http://nginx/favicon.ico'
@@ -49,6 +55,17 @@ check "lines not understood" 0 "$(ask 0 "sum(s['unknown'] for s in d['sources'].
 check "sources with an error" 0 "$(ask 0 "sum(s['error'] is not None for s in d['sources'].values())")"
 check "secrets stored" 0 "$(dc exec -T awas awas status --json </dev/null | grep -c -E 'hunter2|S3cretTyped' || true)"
 
+echo "The same attacks, seen by two agents and scored on the main server"
+for i in 10 11 66 67 77 78; do
+    check "172.31.99.$i: same level as without agents" "$(level $i)" "$(from=main level $i)"
+done
+check "intruder was seen on" "agent-ssh" "$(from=main ask 77 "','.join(i['servers'])")"
+check "guesser was seen on" "agent-ssh,agent-web" "$(from=main ask 78 "','.join(i['servers'])")"
+check "agents online" 2 "$(from=main ask 0 "sum(a['online'] for a in d['agents'])")"
+check "secrets stored on the main server" 0 "$(dc exec -T main awas status --json </dev/null | grep -c -E 'hunter2|S3cretTyped' || true)"
+dc stop --timeout 5 agent-ssh >/dev/null 2>&1
+stopped=$(date +%s)
+
 echo "Log rotation while running"
 on nginx 'mv /logs/access.log /logs/access.log.1 && nginx -s reopen 2>/dev/null'
 on late 'curl -s "http://nginx/?id=1%27%20UNION%20SELECT%201,2--"'
@@ -73,9 +90,28 @@ dc start awas >/dev/null 2>&1
 sleep 5
 check "nothing missed or repeated" 4 "$(ask 79 "i['events'] if i else 0")"
 
+echo "The main server is down"
+dc stop --timeout 5 main >/dev/null 2>&1
+before=$(level 79 >/dev/null; ask 79 "i['events']")
+on late 'curl -s "http://nginx/?id=5%27%20UNION%20SELECT%201,2--"'
+sleep 3
+dc kill -s KILL agent-web >/dev/null 2>&1
+on late 'curl -s "http://nginx/?id=6%27%20UNION%20SELECT%201,2--"'
+dc start agent-web main >/dev/null 2>&1
+sleep 20
+check "nothing missed or repeated, as without agents" "$((before + 2)) $((before + 2))" "$(ask 79 "i['events']") $(from=main ask 79 "i['events']")"
+while [ $(($(date +%s) - stopped)) -lt 150 ]; do sleep 2; done
+# The main server restarted, so it gives agents two new minutes.
+sleep 60
+check "stopped agent is noticed" 1 "$(dc logs --no-log-prefix hook | grep -c '^MAIN .SILENT. agent-ssh')"
+
 echo "Alerts"
 alerts=$(dc logs --no-log-prefix hook | grep '^ALERT' | sort)
 check "each sent once" "critical 172.31.99.77, high 172.31.99.66, high 172.31.99.78" "$(echo "$alerts" | sed 's/ALERT //' | paste -sd, - | sed 's/,/, /g')"
 
-echo; dc exec -T awas awas status </dev/null || true
+alerts=$(dc logs --no-log-prefix hook | grep '^MAIN [a-z]' | sort)
+check "each sent once by the main server" "critical 172.31.99.77, high 172.31.99.66, high 172.31.99.78" "$(echo "$alerts" | sed 's/MAIN //' | paste -sd, - | sed 's/,/, /g')"
+
+echo; dc exec -T main awas status </dev/null || true
+echo; dc exec -T agent-web awas status </dev/null || true
 [ "$failed" = 0 ] && echo "All checks passed" || { echo "Some checks FAILED"; exit 1; }

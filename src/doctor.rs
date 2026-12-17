@@ -1,9 +1,11 @@
 //! `awas doctor`: what awas can and cannot see on this server.
 
 use crate::config::{Config, Source};
+use crate::link::{Link, LinkState};
 use crate::net::is_private;
 use crate::parse::{Format, Record, parse_line};
 use crate::render::Style;
+use crate::store::Store;
 use crate::watch::expand_path;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -26,7 +28,7 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
     let (mut ssh, mut web) = (false, false);
 
     println!("{}", style.bold("Sources"));
-    if config.sources.is_empty() {
+    if config.sources.is_empty() && config.agents.is_none() {
         note(false, "no sources configured".into());
     }
     for source in &config.sources {
@@ -143,7 +145,15 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
             format!("environment variable {name} is not set in this shell"),
         );
     }
-    if config.notifications.is_empty() {
+    let store = Store::open_read_only(&config.database()).ok();
+    let link: Option<Link> = store.as_ref().and_then(|s| s.meta("link").ok().flatten());
+    let state: LinkState = store
+        .and_then(|s| s.meta("link_state").ok().flatten())
+        .unwrap_or_default();
+    if let Some(link) = link {
+        let text = format!("alerts come from the main server, {}", link.address);
+        note(state.error.is_none(), state.error.unwrap_or(text));
+    } else if config.notifications.is_empty() {
         println!(
             "  {}",
             style.dim("no channel configured; incidents only appear in `awas status`")
@@ -184,7 +194,7 @@ fn last_lines(path: &Path) -> std::io::Result<Vec<String>> {
     Ok(lines.split_off(lines.len().saturating_sub(200)))
 }
 
-fn running_as_root() -> bool {
+pub fn running_as_root() -> bool {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::MetadataExt;

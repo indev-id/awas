@@ -4,12 +4,18 @@
 log files, journald -> parse -> detect -> score -> save -> alert
 ```
 
+With [agents](configuration.md#agents), each server parses and detects, and the main server does
+the rest.
+
 ## Incidents
 
 Alerts are about incidents, not lines. Each source has at most one open incident: an address,
 an attacked account (`account:root`) or a local user (`user:bob`). It ends after 24 quiet hours.
 
 IPv6 addresses are grouped by /64, because one customer owns that whole range.
+
+With agents, the same address on several servers is one incident. Accounts are kept apart:
+`user:bob@web-1`.
 
 ## The score
 
@@ -53,7 +59,7 @@ awas is an early warning, not a firewall and not a replacement for updates.
 
 ## Safety
 
-- It runs without root, opens no port, and sends nothing except your alerts.
+- It runs without root and sends nothing except your alerts. It opens a port only on a main server.
 - Passwords, tokens and keys are removed before anything is stored. No pattern catches every
   secret, so samples are also cut at 200 characters.
 - Unknown SSH usernames are not stored: people sometimes type their password there.

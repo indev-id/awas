@@ -5,6 +5,7 @@ use crate::engine::Level;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_yaml_ng::Value;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 pub const SYSTEM_CONFIG: &str = "/etc/awas/awas.yaml";
@@ -29,6 +30,8 @@ pub struct Config {
     pub alerts: Alerts,
     pub notifications: Vec<Channel>,
     pub ai: AiConfig,
+    /// Set on a main server that accepts findings from other servers.
+    pub agents: Option<AgentsConfig>,
     /// `${NAME}` references without a value.
     #[serde(skip)]
     pub missing_env: Vec<String>,
@@ -49,6 +52,7 @@ impl Default for Config {
             alerts: Alerts::default(),
             notifications: Vec::new(),
             ai: AiConfig::default(),
+            agents: None,
             missing_env: Vec::new(),
         }
     }
@@ -76,6 +80,51 @@ pub struct Alerts {
     pub max_per_hour: usize,
     /// Local hour of the daily summary; leave out for none.
     pub digest_hour: Option<u32>,
+    /// Requested every minute while awas works, so an uptime service notices when it stops.
+    pub ping_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentsConfig {
+    /// Where agents reach this server. The port is the one of `listen`, unless given.
+    pub address: String,
+    #[serde(default = "default_listen")]
+    pub listen: SocketAddr,
+    /// An agent that stays silent for this long causes an alert.
+    #[serde(default = "default_silent")]
+    pub silent_after_minutes: i64,
+}
+
+fn default_listen() -> SocketAddr {
+    SocketAddr::from(([0, 0, 0, 0], 7676))
+}
+
+fn default_silent() -> i64 {
+    5
+}
+
+impl AgentsConfig {
+    pub fn public_address(&self) -> String {
+        let bare_ipv6 = self.address.parse::<std::net::Ipv6Addr>().is_ok();
+        if bare_ipv6 {
+            format!("[{}]:{}", self.address, self.listen.port())
+        } else if self.address.ends_with(']') || !self.address.contains(':') {
+            format!("{}:{}", self.address, self.listen.port())
+        } else {
+            self.address.clone()
+        }
+    }
+
+    fn check(&self) -> Result<()> {
+        if self.address.is_empty() || self.address.contains('/') {
+            bail!("agents: address must be a host name or an IP address, without https://");
+        }
+        if self.silent_after_minutes < 2 {
+            bail!("agents: silent_after_minutes must be at least 2");
+        }
+        Ok(())
+    }
 }
 
 impl Default for Alerts {
@@ -84,6 +133,7 @@ impl Default for Alerts {
             min_level: Level::High,
             max_per_hour: 20,
             digest_hour: None,
+            ping_url: None,
         }
     }
 }
@@ -153,6 +203,14 @@ impl Config {
         }
         crate::net::Allowlist::new(&config.allowlist)?;
         config.ai.check()?;
+        if let Some(agents) = &config.agents {
+            agents.check()?;
+        }
+        if let Some(url) = &config.alerts.ping_url
+            && !url.starts_with("${")
+        {
+            crate::http::check_url(url, false).context("alerts.ping_url")?;
+        }
         for channel in &config.notifications {
             if let Channel::Slack { webhook_url: url } = channel
                 && !url.starts_with("https://")

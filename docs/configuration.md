@@ -18,7 +18,9 @@ unnoticed.
 | `alerts.min_level` | `high` | `low`, `medium`, `high` or `critical` |
 | `alerts.max_per_hour` | `20` | Per channel; critical alerts are always sent |
 | `alerts.digest_hour` | none | Local hour of the daily summary |
+| `alerts.ping_url` | none | Requested every minute while awas works |
 | `notifications` | `[]` | See below |
+| `agents` | none | Makes this a main server, see below |
 
 ## Sources
 
@@ -56,9 +58,46 @@ notifications:
 Each channel hears about an incident once, and again when its level rises. A channel that fails
 is tried again later.
 
-A webhook gets JSON with `version`, `type` (`incident`, `digest` or `test`), `server` and
+A webhook gets JSON with `version`, `type` (`incident`, `digest`, `agent` or `test`), `server` and
 `text`. For incidents, `incident` has the same fields as `awas explain <ID> --json`. Parts of
 it are written by attackers: never run it, and treat it as data if you pass it to an AI.
+
+## Agents
+
+One main server scores and alerts for all others. On the main server:
+
+```yaml
+agents:
+  address: awas.example.com     # how agents reach it: a host name or IP address
+  listen: 0.0.0.0:7676          # the default
+  silent_after_minutes: 5       # the default
+alerts:
+  ping_url: https://example.com/your-check   # optional
+```
+
+| Command | Where | |
+| --- | --- | --- |
+| `awas agent add web-1` | main | Prints the join command. It works once, within a day |
+| `awas join <CODE>` | agent | Creates `awas.yaml` if there is none |
+| `awas agent list` | main | Who reports, and who doesn't |
+| `awas agent remove web-1` | main | Refuses this agent from now on |
+| `awas leave` | agent | Works on its own again |
+
+Restart awas after `join` and `leave`.
+
+- **An agent uses** its own `sources`, `interval`, `learning_hours` and `allowlist`. The main
+  server adds its own `allowlist` and `rules_dir`; change them there and restart it. Channels, AI
+  and `rules_dir` in an agent's file are ignored.
+- **What is sent:** findings with secrets removed, and the names and errors of the log files.
+  Never whole logs.
+- **The connection** is encrypted. The join code contains the main server's fingerprint, so you
+  need no domain or certificate. Limit the port to your servers or a VPN if you can.
+- **When the main server is away**, an agent keeps up to 50,000 findings and sends them later.
+- **If the main server itself stops**, nobody can alert you. Create a check at an uptime service
+  that expects a request every minute, and put its address in `ping_url`.
+- **A hacked agent** can send false findings under its own name, so it can cause false alarms. It
+  can't read incidents, keys or channels, or change what other servers reported.
+- Keep the main server apart from the servers it watches, and update it first.
 
 ## AI
 

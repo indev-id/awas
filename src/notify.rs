@@ -165,8 +165,9 @@ pub fn alert_text(incident: &Incident, rules: &Rules, server: &str) -> String {
     hits.sort_by(|a, b| b.1.points.total_cmp(&a.1.points));
     let title = |id: &str| rules.get(id).map_or(id.to_string(), |r| r.title.clone());
     let mut text = format!(
-        "[{}] {server}: {}\nScore {:.0}/100, {} events, {} to {}\n",
+        "[{}] {}: {}\nScore {:.0}/100, {} events, {} to {}\n",
         incident.level.name().to_uppercase(),
+        place(incident, server),
         defang(&incident.source),
         incident.score,
         incident.events,
@@ -203,6 +204,21 @@ pub fn alert_text(incident: &Incident, rules: &Rules, server: &str) -> String {
     }
     let _ = write!(text, "Details: awas explain {}", incident.id);
     text
+}
+
+/// The servers where it was seen.
+fn place(incident: &Incident, server: &str) -> String {
+    let names: Vec<&str> = incident
+        .servers
+        .iter()
+        .take(3)
+        .map(String::as_str)
+        .collect();
+    match incident.servers.len() {
+        0 => server.to_string(),
+        n if n > 3 => format!("{} and {} more", names.join(", "), n - 3),
+        _ => names.join(", "),
+    }
 }
 
 pub fn verdict_text(verdict: &Verdict) -> String {

@@ -1,0 +1,4 @@
+data_dir: /data
+interval: 1
+sources:
+  - { type: ssh, path: /logs/ssh/auth.log }

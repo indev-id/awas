@@ -19,6 +19,11 @@ pub fn post(agent: &ureq::Agent, url: &str, headers: &[(&str, &str)], body: &Val
     request(agent, url, headers, body).map(drop)
 }
 
+/// Requests an address and ignores the answer.
+pub fn ping(agent: &ureq::Agent, url: &str) -> Result<()> {
+    finish(agent.get(url).call()).map(drop)
+}
+
 /// Sends JSON and reads a JSON answer of at most 1 MB.
 pub fn ask(
     agent: &ureq::Agent,
@@ -38,13 +43,19 @@ fn request(
     url: &str,
     headers: &[(&str, &str)],
     body: &Value,
-) -> Result<ureq::http::Response<ureq::Body>> {
+) -> Result<Response> {
     let mut request = agent.post(url);
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
+    finish(request.send_json(body))
+}
+
+type Response = ureq::http::Response<ureq::Body>;
+
+fn finish(result: Result<Response, ureq::Error>) -> Result<Response> {
     // Never print the error as it is: it can contain the address, and that can be a secret.
-    match request.send_json(body) {
+    match result {
         Ok(response) => Ok(response),
         Err(ureq::Error::StatusCode(401 | 403)) => bail!("the key was refused"),
         Err(ureq::Error::StatusCode(429)) => bail!("too many requests"),

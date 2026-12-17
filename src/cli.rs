@@ -4,12 +4,14 @@ use crate::ai::{Ai, facts};
 use crate::config::{Config, SYSTEM_CONFIG, hostname};
 use crate::detect::Detector;
 use crate::engine::{Engine, Incident, Level, rank};
+use crate::hub::invite;
+use crate::link::{self, JoinCode, Link, LinkState};
 use crate::net::{Allowlist, is_private};
 use crate::notify::Notifier;
 use crate::parse::{Format, Record, parse_line};
 use crate::render::{Style, ago, describe, explain, incident_table};
 use crate::rules::Rules;
-use crate::store::{Store, count_levels};
+use crate::store::{Agent, Store, count_levels};
 use crate::watch::{HEARTBEAT, Health, Watcher};
 use crate::{doctor, render, tail};
 use anyhow::{Context, Result, bail};
@@ -83,6 +85,16 @@ enum Command {
         #[arg(long, conflicts_with_all = ["json", "ai"])]
         ai_preview: bool,
     },
+    /// Servers that report to this one
+    #[command(subcommand)]
+    Agent(AgentCommand),
+    /// Report to a main server from now on, instead of alerting from here
+    Join {
+        /// From `awas agent add` on the main server
+        code: String,
+    },
+    /// Stop reporting to the main server
+    Leave,
     /// Check the setup, and show what awas cannot see
     Doctor,
     /// List the rules
@@ -95,6 +107,16 @@ enum Command {
     TestNotify,
     /// Ask the configured AI about an invented incident
     TestAi,
+}
+
+#[derive(Subcommand)]
+enum AgentCommand {
+    /// Get the command that connects another server
+    Add { name: String },
+    /// Show all agents
+    List,
+    /// Stop accepting an agent. Its incidents stay
+    Remove { name: String },
 }
 
 pub fn main() -> ExitCode {
@@ -156,6 +178,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
             if *ai {
                 return ask_ai(&config, &incident, &rules, &style);
             }
+        }
+        Command::Agent(command) => agent(&config()?, command, now, &style)?,
+        Command::Join { code } => join_main(cli.config.as_deref(), code)?,
+        Command::Leave => {
+            let mut store = Store::open(&config()?.database())?;
+            if store.meta::<Link>("link")?.is_none() {
+                bail!("this server does not report to a main server");
+            }
+            store.leave()?;
+            println!("This server works on its own again. Restart awas to apply it.");
         }
         Command::Doctor => {
             if !doctor::run(&config()?, now, &style) {
@@ -441,6 +473,113 @@ fn init(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn agent(config: &Config, command: &AgentCommand, now: i64, style: &Style) -> Result<()> {
+    let mut store = Store::open(&config.database())?;
+    match command {
+        AgentCommand::Add { name } => {
+            let code = invite(&mut store, config, name, now)?;
+            println!(
+                "Run this on {name}. It works once, within a day:\n\n  sudo awas join {code}\n"
+            );
+        }
+        AgentCommand::List => {
+            let agents = store.agents()?;
+            if agents.is_empty() {
+                println!("No agents yet. Add one with: awas agent add <NAME>");
+            }
+            print(&agent_lines(&agents, config, now, style))?;
+        }
+        AgentCommand::Remove { name } => {
+            if !store.remove_agent(name)? {
+                bail!("there is no agent {name}");
+            }
+            println!("{name} can no longer report to this server.");
+        }
+    }
+    Ok(())
+}
+
+fn agent_lines(agents: &[Agent], config: &Config, now: i64, style: &Style) -> String {
+    let limit = config.agents.as_ref().map_or(5, |a| a.silent_after_minutes) * 60;
+    let width = agents.iter().map(|a| a.name.len()).max().unwrap_or(0);
+    let mut out = String::new();
+    for agent in agents {
+        let Some(seen) = agent.last_seen else {
+            out += &format!(
+                "  {:<width$}  {}\n",
+                agent.name,
+                style.dim("has not joined yet")
+            );
+            continue;
+        };
+        let state = if now - seen < limit {
+            style.good("online")
+        } else {
+            style.bad("SILENT")
+        };
+        out += &format!(
+            "  {:<width$}  {state}  last report {}",
+            agent.name,
+            ago(now - seen)
+        );
+        let info = &agent.info;
+        if info.waiting > 0 {
+            out += &format!(", {} more findings on their way", info.waiting);
+        }
+        out += &format!("  {}\n", style.dim(&info.version));
+        if info.clock.abs() > 120 {
+            let text = format!("its clock is off by {} minutes", info.clock.abs() / 60);
+            out += &format!("  {:<width$}  {}\n", "", style.bad(&text));
+        }
+        for (name, health) in &info.sources {
+            if let Some(error) = &health.error {
+                let text = style.bad(&format!("{name}: {error}"));
+                out += &format!("  {:<width$}  {text}\n", "");
+            }
+        }
+    }
+    out
+}
+
+fn join_main(given: Option<&Path>, code: &str) -> Result<()> {
+    let code = JoinCode::read(code)?;
+    let path = match find(given).filter(|p| p.exists()) {
+        Some(path) => path,
+        None => {
+            let system = doctor::running_as_root();
+            let default = PathBuf::from(if system { SYSTEM_CONFIG } else { "awas.yaml" });
+            let path = given.map_or(default, Path::to_path_buf);
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)
+                    .with_context(|| format!("cannot create {}", dir.display()))?;
+            }
+            init(&path)?;
+            path
+        }
+    };
+    let config = Config::load(&path)?;
+    if config.agents.is_some() {
+        bail!(
+            "{} has an `agents` section, so this is a main server",
+            path.display()
+        );
+    }
+    // Opened first: a code works once, so it must not be used up when saving is impossible.
+    let mut store = Store::open(&config.database())?;
+    store.set_meta("link_state", &LinkState::default())?;
+    let link = link::join(&code)?;
+    store.set_meta("link", &link)?;
+    println!("Joined {} as {}.", link.address, link.name);
+    if !config.notifications.is_empty() || config.ai.is_set() {
+        println!(
+            "Alerts and AI now come from the main server; you can remove their keys from {}.",
+            path.display()
+        );
+    }
+    println!("Next: restart awas, or start it with `awas watch`.");
+    Ok(())
+}
+
 fn watch(config: Config, once: bool, from_start: bool, now: i64) -> Result<()> {
     let interval = Duration::from_secs(config.interval);
     let mut watcher = Watcher::new(config, from_start, now)?;
@@ -452,6 +591,9 @@ fn watch(config: Config, once: bool, from_start: bool, now: i64) -> Result<()> {
         env!("CARGO_PKG_VERSION"),
         watcher.watching()
     );
+    if let Some(connected) = watcher.connected() {
+        eprintln!("{connected}");
+    }
     while !stop.load(Ordering::Relaxed) {
         let more = watcher.tick(chrono::Utc::now().timestamp())?;
         if more {
@@ -475,6 +617,13 @@ fn status(config: &Config, hours: i64, as_json: bool, now: i64, style: &Style) -
     let store = Store::open_read_only(&config.database())?;
     let heartbeat: i64 = store.meta("heartbeat")?.unwrap_or(0);
     let health: BTreeMap<String, Health> = store.meta("health")?.unwrap_or_default();
+    let link: Option<Link> = store.meta("link")?;
+    let link_state: LinkState = store.meta("link_state")?.unwrap_or_default();
+    let agents = if link.is_some() {
+        Vec::new()
+    } else {
+        store.agents()?
+    };
     let mut incidents = store.incidents_since(now - hours.max(1) * 3_600)?;
     rank(&mut incidents);
     let counts = count_levels(&incidents);
@@ -489,10 +638,24 @@ fn status(config: &Config, hours: i64, as_json: bool, now: i64, style: &Style) -
     if as_json {
         let levels: BTreeMap<&str, usize> = counts.iter().map(|(l, n)| (l.name(), *n)).collect();
         let all: Vec<_> = incidents.iter().map(|i| describe(i, &rules)).collect();
+        let silent = config.agents.as_ref().map_or(5, |a| a.silent_after_minutes) * 60;
+        let agents_json: Vec<_> = agents
+            .iter()
+            .map(|a| {
+                json!({"name": a.name, "last_report": a.last_seen, "version": a.info.version,
+                    "online": a.last_seen.is_some_and(|seen| now - seen < silent),
+                    "waiting": a.info.waiting, "sources": a.info.sources})
+            })
+            .collect();
+        let main = match &link {
+            Some(link) => json!({"address": link.address, "last_contact": link_state.last_contact,
+                "error": link_state.error, "waiting": store.queue(1)?.1}),
+            None => serde_json::Value::Null,
+        };
         print(&format!(
             "{:#}\n",
             json!({"version": 1, "server": config.server, "online": online,
-            "last_check": heartbeat, "levels": levels, "sources": health, "incidents": all})
+            "last_check": heartbeat, "levels": levels, "sources": health, "incidents": all, "agents": agents_json, "main": main})
         ))?;
         return Ok(code);
     }
@@ -508,7 +671,7 @@ fn status(config: &Config, hours: i64, as_json: bool, now: i64, style: &Style) -
     };
     let mut out = format!(
         "{}  {state}  last check {last}\n\n",
-        style.bold(&config.server)
+        style.bold(link.as_ref().map_or(&config.server, |l| &l.name))
     );
     for (name, h) in &health {
         let detail = match &h.error {
@@ -520,6 +683,25 @@ fn status(config: &Config, hours: i64, as_json: bool, now: i64, style: &Style) -
             None => format!("{} lines since start", h.lines),
         };
         out += &format!("  {name}: {detail}\n");
+    }
+    if let Some(link) = &link {
+        let waiting = store.queue(1)?.1;
+        let state = match &link_state.error {
+            Some(error) => format!("{}; {waiting} findings wait", style.bad(error)),
+            None if link_state.last_contact == 0 => "no contact yet; restart awas".into(),
+            None => format!("last contact {}", ago(now - link_state.last_contact)),
+        };
+        out += &format!("\nReports to {} as {}: {state}\n", link.address, link.name);
+        out += "Incidents are on the main server.\n";
+        print(&out)?;
+        return Ok(code);
+    }
+    if !agents.is_empty() {
+        out += &format!(
+            "\n{}\n{}",
+            style.bold("Agents"),
+            agent_lines(&agents, config, now, style)
+        );
     }
     out += &format!("\nLast {hours} hours: {}\n\n", level_line(&counts, style));
     if incidents.is_empty() {

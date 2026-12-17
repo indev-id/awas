@@ -1,0 +1,6 @@
+data_dir: /data
+interval: 1
+sources:
+  - { type: web, path: /logs/nginx/access.log }
+  - { type: web, path: /logs/apache/access.log }
+  - { type: web, path: /logs/caddy/access.log }

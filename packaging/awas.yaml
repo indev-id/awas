@@ -16,6 +16,10 @@ alerts:
   max_per_hour: 20     # critical alerts are always sent
   digest_hour: 9       # daily summary, local time
 
+# Let other servers report to this one: docs/configuration.md#agents
+# agents:
+#   address: awas.example.com
+
 # Secrets come from environment variables. Test with: awas test-notify
 notifications: []
 #  - type: slack

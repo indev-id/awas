@@ -14,6 +14,7 @@ pub const ATTEMPT_CAP: f64 = 79.0;
 /// An incident ends after a day without signals.
 const QUIET: i64 = 86_400;
 const MAX_OPEN: usize = 20_000;
+const SEVERAL_SERVERS: &str = "fleet.several-servers";
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, clap::ValueEnum,
@@ -71,6 +72,9 @@ pub struct Incident {
     pub events: u64,
     pub rules: BTreeMap<String, Hit>,
     pub targets: BTreeSet<String>,
+    /// Where it was seen. Empty when awas watches one server only.
+    #[serde(default)]
+    pub servers: BTreeSet<String>,
     /// Evidence that something worked: minimum score and reason.
     pub evidence: Vec<(f64, String)>,
     /// The highest level each channel was told about.
@@ -83,7 +87,7 @@ pub struct Incident {
 impl Incident {
     /// Adds a signal. `half_life` is in seconds.
     fn add(&mut self, signal: &Signal, points: f64, cap: f64, half_life: f64) {
-        self.events += 1;
+        self.events += signal.count;
         self.first_seen = self.first_seen.min(signal.ts);
         self.last_seen = self.last_seen.max(signal.ts);
         let fade = |points: f64, last: i64, now: i64| {
@@ -94,9 +98,9 @@ impl Incident {
         let faded = fade(hit.points, hit.last, signal.ts);
         hit.points = (faded + points * signal.weight).min(cap);
         hit.last = hit.last.max(signal.ts);
-        hit.count += 1;
+        hit.count += signal.count;
         if !signal.sample.is_empty() {
-            hit.sample.clone_from(&signal.sample);
+            hit.sample = signal.on_server(&signal.sample);
         }
         if !signal.target.is_empty() && self.targets.len() < 10 {
             self.targets.insert(signal.target.clone());
@@ -104,11 +108,12 @@ impl Incident {
         if let Some((score, _)) = &signal.floor {
             hit.floor = hit.floor.max(*score);
         }
-        if let Some(evidence) = &signal.floor
-            && !self.evidence.contains(evidence)
+        if let Some((score, reason)) = &signal.floor
+            && let evidence = (*score, signal.on_server(reason))
+            && !self.evidence.contains(&evidence)
         {
             // Strongest first, so a flood of weak evidence cannot push it out.
-            self.evidence.push(evidence.clone());
+            self.evidence.push(evidence);
             self.evidence.sort_by(|a, b| b.0.total_cmp(&a.0));
             self.evidence.truncate(10);
         }
@@ -172,12 +177,24 @@ impl Engine {
                 events: 0,
                 rules: BTreeMap::new(),
                 targets: BTreeSet::new(),
+                servers: BTreeSet::new(),
                 evidence: Vec::new(),
                 notified: BTreeMap::new(),
                 ai: Opinion::default(),
             }
         });
         incident.add(signal, rule.points, rule.cap, self.half_life);
+        if !signal.server.is_empty()
+            && incident.servers.len() < 100
+            && incident.servers.insert(signal.server.clone())
+            && incident.servers.len() > 1
+            && let Some(rule) = rules.get(SEVERAL_SERVERS).filter(|r| r.points > 0.0)
+        {
+            let seen = incident.servers.len();
+            let mut extra = Signal::new(signal.ts, signal.source.clone(), SEVERAL_SERVERS);
+            extra.sample = format!("seen on {seen} of your servers");
+            incident.add(&extra, rule.points, rule.cap, self.half_life);
+        }
         self.changed.insert(signal.source.clone());
         finished
     }

@@ -1,0 +1,6 @@
+server: main
+data_dir: /data
+interval: 1
+agents: { address: 172.31.99.20, silent_after_minutes: 2 }
+notifications:
+  - { type: webhook, url: "http://172.31.99.6:8080/" }
