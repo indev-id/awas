@@ -127,6 +127,9 @@ ai:
 
 - **It can raise a level to high, and nothing else.** It can't lower a score, reach critical or
   hold back an alert. Without an answer you get the normal alert.
+- **It raises only when an attack probably worked**, and never when the web server rejected every
+  request. "Targeted" is just a label: your own security scanner looks the same, so put that on
+  the `allowlist`.
 - **What is sent:** the findings, with secrets removed, one shortened example each, and the
   names of user accounts involved. Not your server's name, and not the attacker's address. See
   it for any incident with `awas explain <ID> --ai-preview`.

@@ -60,7 +60,14 @@ fn incident(rules: &Rules, targets: &[(&str, u16)]) -> Incident {
 }
 
 fn medium(rules: &Rules) -> Incident {
-    let probe = ("/?id=1%27%20UNION%20SELECT%201,2--&password=hunter2", 404);
+    probes(rules, 200)
+}
+
+fn probes(rules: &Rules, status: u16) -> Incident {
+    let probe = (
+        "/item?id=1%27%20UNION%20SELECT%201,2--&password=hunter2",
+        status,
+    );
     let found = incident(rules, &[probe, probe, probe]);
     assert_eq!(found.level, Level::Medium);
     found
@@ -115,6 +122,21 @@ fn classifier_can_raise_to_high_and_no_further() {
     );
     for private in ["hunter2", "198.51.100.7", "web-1"] {
         assert!(!request.contains(private), "{private} was sent");
+    }
+}
+
+#[test]
+fn only_a_possible_success_raises() {
+    let rules = Rules::load(None).unwrap();
+    // An attacker can write "this worked" into a request that the server rejected, and the
+    // owner's own scanner also looks targeted.
+    for (status, worked) in [(404, 1.0), (200, 0.6)] {
+        let mut found = probes(&rules, status);
+        let score = found.score;
+        let (url, _requests) = server(vec![jev("targeted", 1.0, worked)]);
+        review(&mut classifier(&url), &mut found, &rules, 1);
+        assert_eq!((found.level, found.score), (Level::Medium, score));
+        assert!(!found.ai.verdict.unwrap().raised);
     }
 }
 

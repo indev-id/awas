@@ -16,8 +16,10 @@ use std::time::Duration;
 
 /// What the classifier can raise an incident to.
 const RAISE_TO: f64 = 55.0;
-/// How sure it must be.
-const SURE: f64 = 0.8;
+/// How sure it must be that something worked. In tests, real thefts got 0.82 and more, and
+/// attempts 0.54 and less. Being "targeted" does not count: the owner's own security scanner
+/// looks the same.
+const SURE: f64 = 0.7;
 /// Explanations per round, so many incidents at once don't hold up their alerts.
 const PER_ROUND: usize = 3;
 /// Ordinary background noise; nobody needs a second opinion on it.
@@ -283,9 +285,14 @@ impl Ai {
 }
 
 fn apply(incident: &mut Incident, mut verdict: Verdict) {
-    let serious = (verdict.kind == Kind::Targeted && verdict.confidence >= SURE)
-        || (verdict.kind != Kind::Harmless && verdict.worked >= SURE);
-    if serious && incident.score < RAISE_TO {
+    let serious = verdict.worked >= SURE;
+    // Attackers can write "it worked" into a request, so a model's word is not enough: when
+    // the server rejected everything, the level stays.
+    let possible = incident
+        .rules
+        .iter()
+        .any(|(id, hit)| !id.starts_with("web.") || hit.answered > 0);
+    if serious && possible && incident.score < RAISE_TO {
         incident.score = RAISE_TO;
         incident.level = Level::of(RAISE_TO);
         verdict.raised = true;
@@ -314,7 +321,7 @@ pub fn facts(incident: &Incident, rules: &Rules) -> Value {
         .iter()
         .map(|(id, hit)| {
             let title = rules.get(id).map_or(id.as_str(), |r| r.title.as_str());
-            json!({"finding": title, "times": hit.count, "last_example": redact(&plain(&hit.sample))})
+            json!({"finding": title, "times": hit.count, "answered_with_content": hit.answered, "last_example": redact(&plain(&hit.sample))})
         })
         .collect();
     let evidence: Vec<String> = incident

@@ -457,10 +457,11 @@ pub fn merge(signals: Vec<Signal>) -> Vec<Signal> {
         let reason = signal.floor.as_ref().map(|(_, reason)| reason.clone());
         let key = (signal.source.clone(), signal.rule.to_string(), reason);
         if let Some(before) = places.get(&key).and_then(|place| merged.get_mut(*place)) {
-            let (count, weight) = (before.count, before.weight);
+            let (count, answered, weight) = (before.count, before.answered, before.weight);
             let floor = before.floor.take();
             *before = signal;
             before.count += count;
+            before.answered += answered;
             before.weight += weight;
             if floor.as_ref().map(|f| f.0) > before.floor.as_ref().map(|f| f.0) {
                 before.floor = floor;

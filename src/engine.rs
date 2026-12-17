@@ -55,6 +55,9 @@ pub struct Hit {
     pub points: f64,
     pub last: i64,
     pub sample: String,
+    /// How many of them the web server answered with content.
+    #[serde(default)]
+    pub answered: u64,
     /// The strongest evidence this rule gave.
     #[serde(default)]
     pub floor: f64,
@@ -99,6 +102,7 @@ impl Incident {
         hit.points = (faded + points * signal.weight).min(cap);
         hit.last = hit.last.max(signal.ts);
         hit.count += signal.count;
+        hit.answered += signal.answered;
         if !signal.sample.is_empty() {
             hit.sample = signal.on_server(&signal.sample);
         }

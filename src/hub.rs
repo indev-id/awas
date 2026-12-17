@@ -295,6 +295,7 @@ fn check(mut signal: Signal, agent: &str, allow: &Allowlist, now: i64) -> Option
     signal.ts = signal.ts.clamp(now - OLDEST, now);
     signal.weight = signal.weight.clamp(0.0, 10_000.0);
     signal.count = signal.count.clamp(1, 1_000_000);
+    signal.answered = signal.answered.min(signal.count);
     signal.target = clean(&signal.target);
     signal.sample = clean(&signal.sample);
     signal.floor = signal

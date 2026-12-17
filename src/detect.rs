@@ -45,6 +45,9 @@ pub struct Signal {
     /// How many equal findings this stands for.
     #[serde(default = "one")]
     pub count: u64,
+    /// How many of them the web server answered with content.
+    #[serde(default)]
+    pub answered: u64,
 }
 
 fn one() -> u64 {
@@ -63,6 +66,7 @@ impl Signal {
             sample: String::new(),
             server: String::new(),
             count: 1,
+            answered: 0,
         }
     }
 
@@ -219,6 +223,7 @@ impl Detector {
                 } else {
                     shown.clone()
                 });
+            signal.answered = u64::from(answered);
             if rule.id == "web.webshell" {
                 if answered && (state.shells.len() < 10 || state.shells.contains_key(&path)) {
                     let uses = state.shells.entry(path.clone()).or_default();
