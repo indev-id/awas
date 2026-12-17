@@ -1,4 +1,15 @@
+<p align="center">
+  <a href="https://github.com/indev-id/awas"><img src="assets/brand/banner.png" alt="awas by Indev. Your server is attacked all day. awas tells you when it matters, and why. From Developer to Developer." width="100%"></a>
+</p>
+
 # awas
+
+<p>
+  <a href="https://github.com/indev-id/awas/actions/workflows/ci.yml"><img src="https://github.com/indev-id/awas/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://hub.docker.com/r/indevid/awas"><img src="https://img.shields.io/docker/pulls/indevid/awas?label=docker%20pulls" alt="Docker pulls"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/contributions-welcome-brightgreen" alt="Contributions welcome"></a>
+</p>
 
 **Your server is attacked all day. awas tells you when it matters, and why.**
 
@@ -6,19 +17,42 @@
 behind them, and stays quiet about the noise. One failed probe is nothing. A password that
 works after 34 failures is an alert.
 
-```
-   ID  LEVEL     SCORE  SOURCE          EVENTS  WHAT
-    2  critical     95  198.51.100.23       37  Administrator activity after a suspicious login +2 more
-    4  high         79  192.0.2.44         164  SQL injection attempt +5 more
-    1  medium       22  192.0.2.201          7  Failed SSH logins +1 more
-```
+<p align="center">
+  <img src="assets/terminal.png" alt="Terminal: awas scan auth.log access.log. One critical, one high, two medium and one low incident. Critical, score 95: 198.51.100.23, administrator activity after a suspicious login. The evidence: deploy logged in with a password after 34 failures within an hour, ran sudo, and user support2 was created. What to do: treat the server as compromised, isolate it and keep the logs." width="768">
+</p>
+
+<p align="center"><sub>A scan of the <a href="examples">example logs</a>, shortened to fit.</sub></p>
 
 - **Scored, not just matched**: how often, how many kinds, and above all whether it worked
 - **Explained**: every point and what to do next, without any AI or account
-- **Light**: one program of about 8 MB, around 20 MB of memory. Only a main server opens a port
 - **One place for many servers**: [agents](#watch-several-servers) need no keys or channels of their own
 - **Private**: nothing leaves your servers except the alerts you set up
 - **AI if you want it**: [your own key](#enhance-it-with-an-llm), or a local model. It can't hide an attack
+
+## Try it
+
+There is no release yet, so build the image once. It takes a few minutes:
+
+```bash
+docker build -t indevid/awas https://github.com/indev-id/awas.git
+```
+
+```bash
+docker run --rm --network none -u 0 -v /var/log:/var/log:ro indevid/awas scan /var/log/auth.log
+```
+
+No setup. Your logs are read-only, and without a network nothing can leave. Add more files at the
+end, such as `/var/log/nginx/access.log`.
+
+## What it needs
+
+| | |
+| --- | --- |
+| Memory | About 20 MB |
+| Disk | About 10 MB, or 20 MB as a Docker image, plus a small database |
+| System | Linux, Intel or ARM. `awas scan` also works on macOS |
+| Network | Outgoing HTTPS for alerts. Only a main server with agents opens a port |
+| Rights | No root: it only needs to read the logs |
 
 ## How it works
 
@@ -49,10 +83,30 @@ With one server, all of this happens there. [More about the score](docs/how-it-w
 
 ## Install
 
-**Docker, behind Cloudflare?** Follow [this guide](examples/docker-cloudflare/README.md), from start
-to finish in 15 minutes. Everything else below is for servers without Docker.
+### Let an AI do it
 
-There is no release yet, so build awas with [Rust](https://rustup.rs) 1.89 or newer:
+Give this to Claude Code or another assistant that can run commands on your server:
+
+```text
+Read https://raw.githubusercontent.com/indev-id/awas/main/docs/ai-guide.md and set up awas on
+this server. Show me every command that changes something before you run it. Never ask me to
+paste a key or webhook here: tell me which file to put it in.
+```
+
+[What it is told](docs/ai-guide.md), so you can check it first.
+
+### With Docker
+
+Image: [indevid/awas](https://hub.docker.com/r/indevid/awas).
+
+| Your server | Guide |
+| --- | --- |
+| Any server with log files | [Docker, step by step](docs/deployment.md#one-server-with-docker) |
+| nginx in Docker, behind Cloudflare | [Docker behind Cloudflare](examples/docker-cloudflare/README.md), in 15 minutes |
+
+### Without Docker
+
+With [Rust](https://rustup.rs) 1.89 or newer, straight from GitHub:
 
 ```bash
 cargo install --locked --git https://github.com/indev-id/awas
@@ -62,20 +116,7 @@ cargo install --locked --git https://github.com/indev-id/awas
 sudo install ~/.cargo/bin/awas /usr/local/bin/
 ```
 
-From the first release on, [install.sh](install.sh) and [docker-compose.yml](docker-compose.yml) get
-a ready-made program instead.
-
-## Try it
-
-```bash
-sudo awas scan /var/log/auth.log /var/log/nginx/access.log
-```
-
-No setup, and nothing is changed. Compressed logs work too:
-
-```bash
-zcat /var/log/nginx/access.log.*.gz | awas scan -
-```
+<sub>From the first release on, [install.sh](install.sh) gets a ready-made program instead.</sub>
 
 ## Watch a server
 
@@ -91,11 +132,18 @@ sudo mkdir -p /etc/awas && sudo awas init /etc/awas/awas.yaml
 sudo awas doctor
 ```
 
-**3. Add a channel** in `/etc/awas/awas.yaml`: Slack, Telegram or a
-[webhook](docs/configuration.md#notifications). Then run it as a service without root, with
-[packaging/awas.service](packaging/awas.service).
+**3. Get notified.** Add a channel to `/etc/awas/awas.yaml`:
 
-**4. Look at it any time:**
+```yaml
+notifications:
+  - type: slack
+    webhook_url: ${SLACK_WEBHOOK_URL}
+```
+
+**4. Keep it running** as a service without root:
+[the service, step by step](docs/deployment.md#one-server-with-systemd).
+
+**5. Look at it any time:**
 
 ```bash
 sudo awas status
@@ -105,30 +153,37 @@ sudo awas status
 sudo awas explain 2
 ```
 
+## Where it can notify you
+
+<img src="assets/channels/slack.svg" alt="" width="18" height="18" align="texttop"> Slack &nbsp;
+<img src="assets/channels/telegram.svg" alt="" width="18" height="18" align="texttop"> Telegram &nbsp;
+<img src="assets/channels/webhook.svg" alt="" width="18" height="18" align="texttop"> [Webhook](docs/configuration.md#notifications)
+
 ## Watch several servers
 
-Set up one main server as above, with your channels and keys. The others only send it what they
-find. An attacker who tries three servers becomes one incident.
+One main server has your channels and keys. The others, called agents, only send it what they find,
+so an attacker who tries three servers becomes one incident. They can be anywhere: the connection is
+encrypted and needs no domain or certificate.
 
-**1. On the main server**, add this to `/etc/awas/awas.yaml`, restart awas, and let the other
-servers reach TCP port 7676:
+| | Port | |
+| --- | --- | --- |
+| **Main server** | Incoming TCP 7676 | Open it **only for your agents' addresses**, or use a VPN |
+| **Agents** | None | Outgoing connections to port 7676 of the main server |
+
+In short:
 
 ```yaml
+# /etc/awas/awas.yaml on the main server, then restart awas
 agents:
-  address: awas.example.com   # or an IP address
+  address: 203.0.113.10   # how agents reach it: an IP address or host name
 ```
-
-**2. Still there**, get a join command for each server:
 
 ```bash
-sudo awas agent add web-1
+sudo awas agent add web-1   # on the main server: prints the command for web-1
 ```
 
-**3. On web-1**, install awas, run the join command, and start the
-[service](packaging/awas.service). It finds the logs by itself. Nothing else to set up.
-
-`awas status` on the main server shows every server, and you get an alert when one goes silent.
-[More about agents](docs/configuration.md#agents).
+**[Connect servers over the internet, step by step](docs/deployment.md#several-servers)**, with the
+firewall, a test of the port, Docker, and what to do when it doesn't connect.
 
 ## Enhance it with an LLM
 
@@ -201,18 +256,62 @@ less careful answers in our few tests.
 - **Prices change:** check [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing),
   [TypeSafe](https://typesafe.ai/pricing) and [OpenAI](https://developers.openai.com/api/docs/pricing).
 
+## What it reads
+
+| | |
+| --- | --- |
+| SSH and accounts | `auth.log` or journald: logins, `sudo`, new users |
+| Web servers | nginx, Apache, Caddy, Traefik, HAProxy, Envoy, Tomcat, lighttpd, OpenLiteSpeed, JSON logs |
+| Databases | PostgreSQL, MySQL, MariaDB, MongoDB, Redis |
+| Containers | Log files of Docker and Kubernetes |
+
+Some need a setting first: [Configuration](docs/configuration.md#sources).
+
 ## What it doesn't do
 
 awas doesn't block anyone; use it next to fail2ban or CrowdSec. Access logs don't contain POST
 bodies, so many attacks through forms are invisible. [The full list](docs/how-it-works.md#what-it-cannot-see)
 is short and worth reading.
 
-## Next
+## Commands
 
-- Discord, Microsoft Teams and email
-- New SSH keys, cron jobs and shell history
+| Command | What it does |
+| --- | --- |
+| `awas scan FILE…` | Check log files once, no setup. `-` reads standard input |
+| `awas init` | Create `awas.yaml` with the logs it finds |
+| `awas doctor` | What awas can see, and what it can't |
+| `awas watch` | Keep watching and alert |
+| `awas status` | Is it running, and what did it find |
+| `awas explain ID` | Where a score comes from, and what to do |
+| `awas agent add NAME` | Let another server report to this one |
+| `awas test-notify` | Send a test message |
 
-awas is at 0.x: commands and configuration can still [change](CHANGELOG.md).
+The rest is in `awas help`.
 
-[How it works](docs/how-it-works.md) · [Configuration](docs/configuration.md) ·
-[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [GPL-3.0-or-later](LICENSE)
+## Read more
+
+[Deployment](docs/deployment.md) ·
+[Configuration](docs/configuration.md) ·
+[How it works](docs/how-it-works.md) ·
+[Docker behind Cloudflare](examples/docker-cloudflare/README.md) ·
+[Let an AI set it up](docs/ai-guide.md)
+
+Planned: Discord, Microsoft Teams and email, and watching new SSH keys, cron jobs and shell history.
+awas is at 0.x: it works, but commands and configuration can still [change](CHANGELOG.md).
+
+## Join in
+
+Found a false alarm, or an attack awas missed?
+[Open an issue](https://github.com/indev-id/awas/issues/new/choose). Want to help? Start with
+[Contributing](CONTRIBUTING.md). Found a security problem? [Report it privately](SECURITY.md).
+
+awas is free software under the [GPL-3.0-or-later](LICENSE): use it, change it and share it, also at
+work. If you pass on a changed version, share its source too.
+
+## Made by Indev
+
+<a href="https://indev.id/en"><img src="assets/brand/indev-mark.svg" alt="Indev" width="40"></a>
+
+Made by [Indev](https://indev.id/en), a digital product studio in Indonesia.
+From Developer to Developer. Also try [Ronda](https://github.com/indev-id/ronda), which tells you
+which vulnerabilities your software has.

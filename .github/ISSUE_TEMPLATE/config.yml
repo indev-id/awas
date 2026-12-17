@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea to talk about
+    url: https://github.com/indev-id/awas/discussions
+    about: Not sure it's a bug? Start here.
+  - name: Security problem in awas
+    url: https://github.com/indev-id/awas/security/advisories/new
+    about: Please report it privately, not as an issue.

@@ -1,0 +1,42 @@
+name: Bug
+description: Something doesn't work
+labels: [bug, needs triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for telling us. **Issues are public:** remove addresses, host names, user names, tokens and webhook addresses first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+      description: The command you ran. If you can, `awas scan` with a few log lines.
+    validations: { required: true }
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Often useful are `awas doctor` and `awas status`.
+      render: text
+  - type: textarea
+    id: config
+    attributes:
+      label: The part of awas.yaml that matters
+      render: yaml
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From `awas --version`, and the commit if you built it yourself
+    validations: { required: true }
+  - type: dropdown
+    id: system
+    attributes:
+      label: Where does it run?
+      options: [Linux with systemd, Docker, Kubernetes, macOS, Something else]
+    validations: { required: true }

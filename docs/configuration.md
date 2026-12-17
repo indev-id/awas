@@ -123,6 +123,9 @@ it are written by attackers: never run it, and treat it as data if you pass it t
 
 ## Agents
 
+**Setting it up?** Follow [the guide](deployment.md#several-servers), with the firewall and a test of the
+port. This part explains the settings.
+
 One main server scores and alerts for all others. On the main server:
 
 ```yaml

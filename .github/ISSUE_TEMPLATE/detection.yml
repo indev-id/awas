@@ -1,0 +1,35 @@
+name: False alarm or missed attack
+description: awas is wrong about something in your logs
+labels: [detection, needs triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Issues are public:** replace real addresses with `192.0.2.1`, and remove host names, user names and tokens first.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is wrong?
+      options: [A false alarm, The level is too high, The level is too low, An attack was missed, A log line is not understood]
+    validations: { required: true }
+  - type: textarea
+    id: lines
+    attributes:
+      label: The log lines
+      render: text
+    validations: { required: true }
+  - type: textarea
+    id: explain
+    attributes:
+      label: Output of `awas explain <ID>`, if there is an incident
+      render: text
+  - type: textarea
+    id: why
+    attributes:
+      label: What really happened?
+    validations: { required: true }
+  - type: input
+    id: software
+    attributes:
+      label: What wrote the log?
+      placeholder: nginx 1.28, PostgreSQL 17

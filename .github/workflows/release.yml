@@ -35,7 +35,7 @@ jobs:
           name="awas-${{ matrix.target }}"
           mkdir "$name"
           cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "$name/"
-          cp -r README.md LICENSE CHANGELOG.md docs examples rules packaging "$name/"
+          cp -r README.md LICENSE CHANGELOG.md assets docs examples rules packaging "$name/"
           tar czf "$name.tar.gz" "$name"
       - uses: actions/upload-artifact@v4
         with:

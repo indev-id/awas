@@ -138,7 +138,7 @@ Run these in `~/awas-setup`.
 
 | Alert | Meaning |
 | --- | --- |
-| `high` | Several kinds of attack, or a file that may be exposed. Look at it today |
+| `high` | A file that may be exposed, or somebody who keeps attacking your app. Look at it today |
 | `critical` | Evidence that something worked. Look at it now |
 | `[BLIND]` | awas cannot read a log, so it may miss attacks. Run `doctor` |
 

@@ -1,0 +1,11 @@
+# awas
+
+> Command-line tool for Linux servers that watches SSH, web and database logs for attacks, scores each attacker, explains the score, and alerts through Slack, Telegram or a webhook. One YAML file. Several servers can report to one main server.
+
+## Docs
+
+- [AI guide](https://raw.githubusercontent.com/indev-id/awas/main/docs/ai-guide.md): rules and procedure for setting up awas. Read this first.
+- [Deployment](https://raw.githubusercontent.com/indev-id/awas/main/docs/deployment.md): systemd, Docker, and several servers over the internet with firewall steps
+- [Configuration](https://raw.githubusercontent.com/indev-id/awas/main/docs/configuration.md): every setting with its default
+- [Docker behind Cloudflare](https://raw.githubusercontent.com/indev-id/awas/main/examples/docker-cloudflare/README.md)
+- [How it works](https://raw.githubusercontent.com/indev-id/awas/main/docs/how-it-works.md): score, levels, and what awas cannot see
