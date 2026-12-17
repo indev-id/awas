@@ -7,8 +7,10 @@ COPY Cargo.toml Cargo.lock ./
 COPY src src
 COPY rules rules
 COPY packaging/awas.yaml packaging/awas.yaml
+# Intel and ARM are built at the same time, so each needs its own folder.
+ARG TARGETARCH
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+    --mount=type=cache,id=awas-target-$TARGETARCH,target=/src/target \
     cargo build --release --locked && cp target/release/awas /awas
 RUN mkdir /data
 
