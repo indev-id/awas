@@ -327,7 +327,7 @@ pub fn facts(incident: &Incident, rules: &Rules) -> Value {
     let evidence: Vec<String> = incident
         .evidence
         .iter()
-        .map(|(_, reason)| plain(reason))
+        .map(|(_, reason)| redact(&plain(reason)))
         .collect();
     json!({
         "source": source,

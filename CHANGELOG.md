@@ -4,6 +4,8 @@
 
 - Several servers: agents send their findings to one main server, so channels and keys are set up
   once. `agent add`, `join`, and an alert when an agent goes silent
+- Stricter removal of secrets and personal data: values in web requests are hidden unless they are
+  part of the attack
 - `alerts.ping_url` tells an uptime service that awas still works
 - Optional AI with your own key: Jev gives a second opinion on unclear cases, and Claude or any
   OpenAI-style model explains incidents. It can raise a level to high when an attack probably worked, and never lower one

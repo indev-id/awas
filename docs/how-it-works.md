@@ -60,8 +60,15 @@ awas is an early warning, not a firewall and not a replacement for updates.
 ## Safety
 
 - It runs without root and sends nothing except your alerts. It opens a port only on a main server.
-- Passwords, tokens and keys are removed before anything is stored. No pattern catches every
-  secret, so samples are also cut at 200 characters.
+- Secrets and personal data are removed by fixed code, before anything is stored, sent to the main
+  server, shown in an alert or given to an AI. An AI never does this, because it would have to see
+  the secret first.
+  - **Web requests:** every value becomes `[redacted]`, unless it contains attack code or has a
+    harmless name such as `id` or `file`.
+  - **Everywhere:** passwords, tokens, known key formats, random-looking text, email addresses, and
+    long numbers such as phone and card numbers are removed.
+  - **What can still get through:** a secret that looks like an ordinary word, inside attack code or
+    a sudo command. Samples are also cut at 200 characters.
 - Unknown SSH usernames are not stored: people sometimes type their password there.
 - Control characters are removed, and addresses in alerts can't be clicked.
 - Lines, memory and the number of remembered sources are limited.

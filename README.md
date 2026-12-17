@@ -37,7 +37,8 @@ flowchart LR
     score -->|"high and<br/>critical"| chat
 ```
 
-1. **Find.** Fixed rules look for attacks in SSH and web logs. Passwords and tokens are removed.
+1. **Find.** Fixed rules look for attacks in SSH and web logs. Secrets and personal
+   data are removed before anything is stored or sent.
 2. **Score.** All findings about one attacker become one incident. Attempts add points, and
    evidence that something worked makes it critical.
 3. **Ask AI**, if you want to. It can raise a level to high or explain an incident. It can't

@@ -6,7 +6,7 @@ use crate::parse::Record;
 use crate::parse::auth::{AuthEvent, AuthRecord};
 use crate::parse::web::WebRecord;
 use crate::rules::{Rules, url_path};
-use crate::text::sample;
+use crate::text::{request, sample};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -207,13 +207,21 @@ impl Detector {
 
         let state = self.source(&key, r.ts);
         let mut signals = Vec::new();
-        let shown = format!(
-            "{} {} -> {}",
-            sample(&r.method),
-            sample(&r.target),
-            r.status
-        );
-        let shown_path = sample(r.target.split('?').next().unwrap_or_default());
+        // Cleaning costs time, so only for lines that are reported.
+        let reported = !matched.is_empty() || login;
+        let (shown, shown_path) = if reported {
+            (
+                format!(
+                    "{} {} -> {}",
+                    sample(&r.method),
+                    request(&r.target),
+                    r.status
+                ),
+                request(r.target.split('?').next().unwrap_or_default()),
+            )
+        } else {
+            Default::default()
+        };
         for rule in &matched {
             let mut signal = Signal::new(r.ts, key.clone(), rule.id.clone())
                 .weight(if answered { 2.0 } else { 1.0 })
@@ -225,8 +233,8 @@ impl Detector {
                 });
             signal.answered = u64::from(answered);
             if rule.id == "web.webshell" {
-                if answered && (state.shells.len() < 10 || state.shells.contains_key(&path)) {
-                    let uses = state.shells.entry(path.clone()).or_default();
+                if answered && (state.shells.len() < 10 || state.shells.contains_key(&shown_path)) {
+                    let uses = state.shells.entry(shown_path.clone()).or_default();
                     *uses += 1;
                     if *uses >= SHELL_USES {
                         signal = if state.attacked_web {

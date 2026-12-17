@@ -8,6 +8,7 @@ use crate::render::{clock, describe};
 use crate::rules::{Rule, Rules};
 use crate::slack;
 use crate::store::count_levels;
+use crate::text::redact;
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::cmp::Ordering;
@@ -181,9 +182,10 @@ fn send(
     }
 }
 
-/// Keeps chat apps from turning an attacker's address into something to click.
+/// Keeps chat apps from turning an attacker's address into something to click. Also removes
+/// secrets once more, in case something was stored by an older version.
 pub(crate) fn defang(text: &str) -> String {
-    text.replace("://", "[:]//").replace('@', "(at)")
+    redact(text).replace("://", "[:]//").replace('@', "(at)")
 }
 
 pub(crate) fn shorten(text: &str, max: usize) -> String {
