@@ -31,7 +31,7 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
             }
         );
     };
-    let (mut ssh, mut web) = (false, false);
+    let (mut ssh, mut web, mut database) = (false, false, false);
 
     say!("{}", style.bold("Sources"));
     if config.sources.is_empty() && config.agents.is_none() {
@@ -53,6 +53,7 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
             }
             Source::Ssh { path } => (path, Format::Auth),
             Source::Web { path } => (path, Format::Web),
+            Source::Database { path } => (path, Format::Database),
         };
         let files = expand_path(path);
         if files.is_empty() {
@@ -67,18 +68,16 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
                 ),
                 Ok(lines) if lines.is_empty() => {
                     note(true, format!("{name}: readable, but empty"));
-                    if format == Format::Web {
-                        web = true
-                    } else {
-                        ssh = true
-                    }
+                    *covered(format, &mut ssh, &mut web, &mut database) = true;
                 }
                 Ok(lines) => {
                     let records: Vec<Record> = lines
                         .iter()
                         .filter_map(|l| parse_line(format, l, now))
                         .collect();
-                    let good = records.len() * 10 >= lines.len() * 8;
+                    // Stricter than `awas watch`, to find a problem before it grows.
+                    let needed = if format == Format::Database { 10 } else { 80 };
+                    let good = records.len() * 100 >= lines.len() * needed;
                     note(
                         good,
                         format!(
@@ -88,13 +87,9 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
                         ),
                     );
                     if !good {
-                        say!("       Use the standard 'combined' format for access logs.");
+                        say!("       {}", help(format));
                     }
-                    if format == Format::Web {
-                        web |= good
-                    } else {
-                        ssh |= good
-                    }
+                    *covered(format, &mut ssh, &mut web, &mut database) |= good;
                     let web_ips: Vec<_> = records
                         .iter()
                         .filter_map(|r| {
@@ -149,13 +144,14 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
         "attacks in web addresses, scanners, exposed files, login brute force",
     );
     see(
-        false,
-        "attacks inside POST bodies: access logs do not contain them",
+        database,
+        "databases: failed logins and takeovers, as far as they log them",
     );
     see(
         false,
-        "shell commands, new SSH keys, cron jobs, processes, databases",
+        "attacks inside POST bodies: access logs do not contain them",
     );
+    see(false, "shell commands, new SSH keys, cron jobs, processes");
 
     say!("\n{}", style.bold("Alerts"));
     for name in &config.missing_env {
@@ -193,6 +189,31 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
         );
     }
     healthy
+}
+
+fn covered<'a>(
+    format: Format,
+    ssh: &'a mut bool,
+    web: &'a mut bool,
+    database: &'a mut bool,
+) -> &'a mut bool {
+    match format {
+        Format::Web => web,
+        Format::Database => database,
+        Format::Auth | Format::Auto => ssh,
+    }
+}
+
+fn help(format: Format) -> &'static str {
+    match format {
+        Format::Web => {
+            "Use the 'combined' format, or see docs/configuration.md#sources for others."
+        }
+        Format::Database => {
+            "awas knows Redis, MongoDB 4.4 and newer, PostgreSQL, MySQL and MariaDB."
+        }
+        Format::Auth | Format::Auto => "awas expects messages of sshd and sudo in syslog format.",
+    }
 }
 
 fn last_lines(path: &Path) -> std::io::Result<Vec<String>> {

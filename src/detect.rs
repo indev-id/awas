@@ -1,9 +1,10 @@
 //! Turns records into signals. Keeps the short memory needed to see patterns over time, such
 //! as a login that succeeds after many failures.
 
-use crate::net::{Allowlist, source_key};
+use crate::net::{Allowlist, is_private, source_key};
 use crate::parse::Record;
 use crate::parse::auth::{AuthEvent, AuthRecord};
+use crate::parse::db::{DbEvent, DbRecord, address};
 use crate::parse::web::WebRecord;
 use crate::rules::{Rules, url_path};
 use crate::text::{request, sample};
@@ -12,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::net::IpAddr;
 use std::sync::LazyLock;
 
 const HOUR: i64 = 3_600;
@@ -117,6 +119,11 @@ struct SourceState {
     #[serde(default)]
     logins: VecDeque<i64>,
     misses: VecDeque<(i64, u64)>,
+    #[serde(default)]
+    db_failures: VecDeque<i64>,
+    /// A connection that may log the same failure again.
+    #[serde(default)]
+    db_connection: Option<u64>,
     /// When awas last heard of it, by its own clock. Logs can be in another time zone.
     #[serde(default)]
     seen: i64,
@@ -175,6 +182,7 @@ impl Detector {
         match record {
             Record::Web(r) if !allow.contains(r.ip) => self.web(r, rules, learning_hours),
             Record::Auth(r) => self.auth(r, allow, learning_hours),
+            Record::Db(r) => self.database(r, allow),
             _ => Vec::new(),
         }
     }
@@ -475,6 +483,129 @@ impl Detector {
         }
     }
 
+    fn database(&mut self, r: &DbRecord, allow: &Allowlist) -> Vec<Signal> {
+        let (ts, service) = (r.ts, r.service);
+        // What has no address is scored under the name of the database.
+        let unknown = || format!("account:{}", service.to_lowercase());
+        let allowed = |ip: &Option<IpAddr>| ip.is_some_and(|ip| allow.contains(ip));
+        match &r.event {
+            DbEvent::LoginFailed { ip, .. } | DbEvent::Replica { ip, .. } if allowed(ip) => {
+                Vec::new()
+            }
+            DbEvent::LoginWorked { ip, .. } | DbEvent::Probe { ip, .. } if allow.contains(*ip) => {
+                Vec::new()
+            }
+            DbEvent::LoginFailed {
+                ip,
+                user,
+                connection,
+            } => {
+                let shown = shown_user(user, true);
+                let key = ip.map_or_else(
+                    || format!("account:{}/{shown}", service.to_lowercase()),
+                    source_key,
+                );
+                let state = self.source(&key, ts);
+                if let Some((connection, first)) = connection {
+                    let connection = hash(connection);
+                    let again = state.db_connection.take() == Some(connection);
+                    if again && !first {
+                        return Vec::new();
+                    }
+                    state.db_connection = first.then_some(connection);
+                }
+                trim(&mut state.db_failures, ts - HOUR);
+                push(&mut state.db_failures, ts);
+                vec![
+                    Signal::new(ts, key, "db.bruteforce")
+                        .target(service)
+                        .sample(format!("failed {service} login as {shown}")),
+                ]
+            }
+            DbEvent::LoginWorked { ip, user } => {
+                let key = source_key(*ip);
+                // Apps log in all the time, so others cost no memory.
+                let Some(state) = self.sources.get_mut(&key) else {
+                    return Vec::new();
+                };
+                trim(&mut state.db_failures, ts - HOUR);
+                let failures = state.db_failures.len();
+                if failures < SUSPICIOUS_FAILURES {
+                    return Vec::new();
+                }
+                state.db_failures.clear();
+                let shown = sample(user);
+                let signal = Signal::new(ts, key.clone(), "db.success-after-failures")
+                    .target(service)
+                    .sample(format!("{service} login as {shown}"));
+                // In your own network, this is usually an app whose password was corrected.
+                if is_private(*ip) {
+                    return vec![signal.weight(0.2)];
+                }
+                self.compromises.push(Compromise {
+                    ts,
+                    source: key,
+                    user: String::new(),
+                });
+                let reason = format!(
+                    "{shown} logged in to {service} after {failures} failures within an hour"
+                );
+                vec![signal.floor(90.0, reason)]
+            }
+            DbEvent::Probe { ip, what } => vec![
+                Signal::new(ts, source_key(*ip), "db.probe")
+                    .target(service)
+                    .sample(*what),
+            ],
+            DbEvent::Replica { ip, main } => {
+                let key = ip.map_or_else(unknown, source_key);
+                let shown = sample(main);
+                let text = format!("{service} was told to copy everything from {shown}");
+                let signal = Signal::new(ts, key, "db.takeover")
+                    .target(service)
+                    .sample(text.clone());
+                // Replicas of your own, for example by Sentinel, are in your own network.
+                match address(main) {
+                    Some(ip) if is_private(ip) => vec![signal.weight(0.3)],
+                    Some(_) => vec![signal.floor(90.0, text)],
+                    None => vec![signal.floor(55.0, text)],
+                }
+            }
+            DbEvent::Module { path, worked } => {
+                let path = sample(path);
+                let signal = Signal::new(ts, unknown(), "db.takeover").target(service);
+                if *worked {
+                    let text = format!("{service} loaded code from {path}");
+                    vec![signal.sample(text.clone()).floor(90.0, text)]
+                } else {
+                    vec![signal.sample(format!("{service} tried to load code from {path}"))]
+                }
+            }
+            DbEvent::Dropped { name } => {
+                let text = format!("{service} database {} was deleted", sample(name));
+                let mut signals = vec![
+                    Signal::new(ts, unknown(), "db.dropped")
+                        .target(service)
+                        .sample(text.clone()),
+                ];
+                let after = |c: &&Compromise| within_day(c, ts) && c.user.is_empty();
+                if let Some(c) = self.compromises.iter().rfind(after) {
+                    signals.push(
+                        Signal::new(ts, c.source.clone(), "host.post-compromise")
+                            .floor(95.0, format!("{text} after a suspicious login"))
+                            .sample(text),
+                    );
+                }
+                signals
+            }
+            DbEvent::NoPassword => vec![
+                Signal::new(ts, unknown(), "db.no-password")
+                    .target(service)
+                    .sample(format!("{service} accepts everybody without a password")),
+            ],
+        }
+    }
+
     fn ssh_failed(
         &mut self,
         ts: i64,
@@ -615,7 +746,8 @@ fn hash(text: &str) -> u64 {
 
 /// People sometimes type their password as the user name, so unknown names are not stored.
 fn shown_user(user: &str, invalid: bool) -> String {
-    const COMMON: [&str; 24] = [
+    const COMMON: [&str; 25] = [
+        "sa",
         "root",
         "admin",
         "administrator",

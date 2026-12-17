@@ -39,9 +39,10 @@ With agents, the same address on several servers is one incident. Accounts are k
 
 | Where | What |
 | --- | --- |
-| Web requests | SQL and NoSQL injection, cross-site scripting, path traversal, command injection, server-side request forgery, Log4Shell, Shellshock, other known exploit paths |
+| Web requests | SQL and NoSQL injection, cross-site scripting, path traversal, command injection, server-side request forgery, Log4Shell, Shellshock, other known exploit paths, and databases or tools that should not be public |
 | Web behaviour | Sensitive files, CMS probes, scanners, bursts of missing pages, web shells, login brute force and a login that follows it |
 | SSH | Brute force, many usernames, one account from many addresses, success after failures, root with a password, a new address |
+| Databases | Failed logins and success after them, takeover of Redis, deleted databases, missing access control. [Each logs only a part](configuration.md#databases) |
 | Accounts | Denied sudo, first sudo, new users, administrator activity after a suspicious login |
 
 `awas rules` lists them with their MITRE ATT&CK technique.
@@ -53,7 +54,9 @@ With agents, the same address on several servers is one incident. Accounts are k
   that answers a wrong password with 200 or a redirect hides brute force.
 - **Which page was sent.** Some sites answer every address with the same page. awas recognises that
   by its size, but the first one or two probes may look like a leaked file.
-- **Shell commands, new SSH keys, cron jobs, processes, databases.** Planned.
+- **Shell commands, new SSH keys, cron jobs, processes.** Planned.
+- **Queries in a database, and wrong passwords for Redis.** They are not logged.
+- **Mail, FTP, message queues, Elasticsearch's own log, IIS.** Not supported.
 - **Unknown exploits, abuse of business logic, phishing**, and theft through valid accounts.
 - **Anything after an attacker has root.** They can stop awas or edit the logs.
 

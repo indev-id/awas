@@ -2,7 +2,7 @@
 
 **Your server is attacked all day. awas tells you when it matters, and why.**
 
-*Awas* is Indonesian for "watch out". It reads your SSH and web logs, scores who is
+*Awas* is Indonesian for "watch out". It reads your SSH, web and database logs, scores who is
 behind them, and stays quiet about the noise. One failed probe is nothing. A password that
 works after 34 failures is an alert.
 
@@ -37,7 +37,7 @@ flowchart LR
     score -->|"high and<br/>critical"| chat
 ```
 
-1. **Find.** Fixed rules look for attacks in SSH and web logs. Secrets and personal
+1. **Find.** Fixed rules look for attacks in SSH, web and database logs. Secrets and personal
    data are removed before anything is stored or sent.
 2. **Score.** All findings about one attacker become one incident. Attempts add points, and
    evidence that something worked makes it critical.

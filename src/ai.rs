@@ -25,7 +25,9 @@ const MAX_PER_HOUR: usize = 5;
 /// Explanations per round, so many incidents at once don't hold up their alerts.
 const PER_ROUND: usize = 3;
 /// Ordinary background noise; nobody needs a second opinion on it.
-const NOISE: [&str; 5] = [
+const NOISE: [&str; 7] = [
+    "db.bruteforce",
+    "db.probe",
     "ssh.bruteforce",
     "ssh.spray",
     "ssh.distributed",

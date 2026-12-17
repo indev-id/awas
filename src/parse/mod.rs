@@ -2,9 +2,11 @@
 //! never ignored in silence.
 
 pub mod auth;
+pub mod db;
 pub mod web;
 
 use auth::AuthRecord;
+use db::DbRecord;
 use regex::Regex;
 use serde::Deserialize;
 use std::borrow::Cow;
@@ -15,6 +17,7 @@ use web::WebRecord;
 pub enum Record {
     Web(WebRecord),
     Auth(AuthRecord),
+    Db(DbRecord),
     /// Understood, and of no interest.
     Other,
 }
@@ -23,7 +26,8 @@ pub enum Record {
 pub enum Format {
     Web,
     Auth,
-    /// Try both. Used by `awas scan`, where the user only gives a file.
+    Database,
+    /// Try all. Used by `awas scan`, where the user only gives a file.
     Auto,
 }
 
@@ -32,8 +36,17 @@ impl Record {
         match self {
             Self::Web(r) => Some(r.ts),
             Self::Auth(r) => Some(r.ts),
+            Self::Db(r) => Some(r.ts),
             Self::Other => None,
         }
+    }
+}
+
+impl Format {
+    /// How many of 100 lines may be unknown before the format counts as wrong. Databases also
+    /// write free text, above all when they start.
+    pub fn tolerance(self) -> u64 {
+        if self == Self::Database { 90 } else { 50 }
     }
 }
 
@@ -75,10 +88,14 @@ fn unwrap(line: &str) -> (Cow<'_, str>, bool) {
 
 fn parse(format: Format, line: &str, now: i64) -> Option<Record> {
     match format {
-        Format::Web => web::parse(line).map(Record::Web),
-        Format::Auth => auth::parse(line, now),
-        Format::Auto => web::parse(line)
+        Format::Web => web::parse(line, now)
             .map(Record::Web)
+            .or_else(|| web::is_app_message(line).then_some(Record::Other)),
+        Format::Database => db::parse(line, now),
+        Format::Auth => auth::parse(line, now),
+        // Databases first: their JSON looks like a message of an app.
+        Format::Auto => db::parse(line, now)
+            .or_else(|| parse(Format::Web, line, now))
             .or_else(|| auth::parse(line, now)),
     }
 }
@@ -138,6 +155,15 @@ mod tests {
             "COMMAND=",
             "::ffff:",
             "message repeated ",
+            "1:M 17 Dec 2026 10:47:35.881 # ",
+            "REPLICAOF ",
+            "FATAL:  ",
+            "Access denied for user '",
+            "'@'",
+            "{\"t\":",
+            "{\"request\":",
+            "[2026-12-17T10:47:33.856Z] ",
+            "/1/1/0/0 ",
         ];
         let mut seed = 42_u64;
         let mut next = |n: usize| {

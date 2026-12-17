@@ -544,3 +544,82 @@ fn sudo_arguments_are_never_shown() {
         );
     }
 }
+
+fn mysql(at: i64, ip: &str, user: &str) -> String {
+    let time = DateTime::from_timestamp(START + at, 0)
+        .unwrap()
+        .format("%Y-%m-%dT%H:%M:%S%.6fZ");
+    format!(
+        "{time} 8 [Note] [MY-010926] [Server] Access denied for user '{user}'@'{ip}' (using password: YES)"
+    )
+}
+
+fn mongo(at: i64, id: u32, ip: &str, port: u16, more: &str) -> String {
+    let time = DateTime::from_timestamp(START + at, 0)
+        .unwrap()
+        .format("%Y-%m-%dT%H:%M:%S%.3f+00:00");
+    format!(
+        r#"{{"t":{{"$date":"{time}"}},"s":"I","c":"ACCESS","id":{id},"ctx":"conn1","msg":"x","attr":{{"client":"{ip}:{port}","user":"root","db":"shop"{more}}}}}"#
+    )
+}
+
+#[test]
+fn database_brute_force_alone_is_medium() {
+    let lines: Vec<_> = (0..500).map(|i| mysql(i, "198.51.100.7", "root")).collect();
+    let found = run(&lines);
+    let incident = find(&found, "198.51.100.7");
+    assert_eq!(incident.level, Level::Medium);
+    assert_eq!(incident.events, 500);
+}
+
+#[test]
+fn database_broken_into_and_wiped_is_critical() {
+    let first = r#","isSpeculative":true"#;
+    let mut lines = Vec::new();
+    for i in 0..12_u16 {
+        // MongoDB logs one try twice.
+        lines.push(mongo(i.into(), 5_286_307, "198.51.100.7", 4000 + i, first));
+        lines.push(mongo(i.into(), 5_286_307, "198.51.100.7", 4000 + i, ""));
+    }
+    lines.push(mongo(20, 5_286_306, "198.51.100.7", 5000, ""));
+    lines.push(mongo(30, 20_337, "198.51.100.7", 5000, ""));
+    let found = run(&lines);
+    let incident = find(&found, "198.51.100.7");
+    assert_eq!(incident.level, Level::Critical);
+    assert_eq!(incident.rules["db.bruteforce"].count, 12);
+    assert!(incident.rules.contains_key("host.post-compromise"));
+}
+
+#[test]
+fn app_with_a_wrong_database_password_is_no_alert() {
+    let mut lines: Vec<_> = (0..500_u16)
+        .map(|i| mongo(i.into(), 5_286_307, "10.0.0.5", 4000 + i, ""))
+        .collect();
+    lines.push(mongo(600, 5_286_306, "10.0.0.5", 6000, ""));
+    let found = run(&lines);
+    assert!(find(&found, "10.0.0.5").level <= Level::Medium);
+}
+
+#[test]
+fn redis_takeover() {
+    let replica = |main: &str| {
+        format!(
+            "1:S 17 Dec 2026 10:47:33.860 * REPLICAOF {main}:6379 enabled (user request from 'id=5 addr=198.51.100.7:51622 laddr=172.28.0.2:6379 fd=12 cmd=slaveof user=default')"
+        )
+    };
+    let found = run(&[replica("203.0.113.9")]);
+    assert_eq!(find(&found, "198.51.100.7").level, Level::Critical);
+    // Sentinel does this all the time.
+    let found = run(&[replica("10.0.0.9")]);
+    assert_eq!(find(&found, "198.51.100.7").level, Level::Low);
+    let found = run(&[
+        "1:M 17 Dec 2026 10:47:35.872 * Module 'system' loaded from /tmp/exp.so".to_string(),
+    ]);
+    assert_eq!(find(&found, "account:redis").level, Level::Critical);
+}
+
+#[test]
+fn database_passwords_typed_as_names_are_not_shown() {
+    let found = run(&[mysql(0, "198.51.100.7", "Sommer2026!")]);
+    assert!(!format!("{found:?}").contains("Sommer2026"));
+}

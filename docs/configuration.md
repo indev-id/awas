@@ -28,17 +28,53 @@ unnoticed.
 sources:
   - type: ssh        # sshd, sudo and useradd messages
     path: /var/log/auth.log
-  - type: web        # nginx, Apache or Caddy; * is allowed
+  - type: web        # web servers and proxies; * is allowed
     path: /var/log/nginx/*access.log
+  - type: database   # Redis, MongoDB, PostgreSQL, MySQL or MariaDB
+    path: /var/log/postgresql/*.log
   - type: journald   # instead of `ssh`, where there is no auth.log
 ```
 
 Don't use `ssh` and `journald` together: the same login would count twice.
 
-Access logs need the standard `combined` format, or Caddy's JSON. **Behind a proxy or
+### Web servers
+
+awas recognises the format by itself, line by line:
+
+| Server | What to set |
+| --- | --- |
+| nginx, Apache, lighttpd, OpenLiteSpeed, Gunicorn and others with the `common` or `combined` format | Nothing |
+| Caddy | Nothing, once the access log is on |
+| Traefik | `accessLog: {}`, better with `format: json` and the `User-Agent` header kept |
+| Tomcat | Nothing. `pattern="combined"` adds the browser and the referring page |
+| HAProxy | `option httplog`, and `http-request capture req.hdr(User-Agent) len 200` for scanners |
+| Envoy | Its default format, with `use_remote_address: true`. Otherwise visitors can choose the address that is logged |
+| JSON from nginx or an app | Names as in nginx (`remote_addr`, `request`, `status`, `body_bytes_sent`, `http_user_agent`, `time_iso8601`) or pino (`req`, `res`) |
+
+IIS and other formats are not supported. `awas doctor` shows what is not understood. **Behind a proxy or
 Cloudflare**, set up `real_ip` in nginx or `mod_remoteip` in Apache. Otherwise every visitor
 has the proxy's address. `awas doctor` warns about this, and so does an alert when the address
 belongs to Cloudflare.
+
+### Databases
+
+Databases log less than you would expect. Without these settings, awas sees little or nothing:
+
+| Database | What awas sees | What to set |
+| --- | --- | --- |
+| Redis, Valkey | Takeover through `REPLICAOF`, modules loaded from odd folders, web requests sent to Redis. **Never wrong passwords or `CONFIG SET`**, because Redis does not log them | `logfile` |
+| MongoDB 4.4 and newer | Failed logins, a login that follows them, deleted databases, no access control | Nothing |
+| PostgreSQL | Failed logins, refused addresses. A login that follows them only with both settings | `log_line_prefix = '%m [%p] %h '` for the address, `log_connections = on` for logins that work |
+| MySQL 8 | Failed logins | `log_error_verbosity = 3` |
+| MariaDB | Failed logins | `log_warnings = 2`, the default |
+
+A database that cannot be reached from outside is worth more than any of this.
+
+awas must be allowed to read the file. On Debian and Ubuntu the group `adm` usually is enough.
+Otherwise add the group of the file to `SupplementaryGroups` in `awas.service`. `awas doctor` shows
+what it can't read.
+
+### Containers
 
 **Logs of containers** work too: awas understands the lines that Docker and Kubernetes write. Give
 the log of the web server's container, because the output of other programs is not an access log:

@@ -65,8 +65,12 @@ pub enum Source {
     Ssh {
         path: String,
     },
-    /// Access logs of nginx, Apache or Caddy. The path may contain `*`.
+    /// Access logs of web servers and proxies. The path may contain `*`.
     Web {
+        path: String,
+    },
+    /// Logs of Redis, MongoDB, PostgreSQL, MySQL or MariaDB.
+    Database {
         path: String,
     },
     Journald {},

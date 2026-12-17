@@ -17,6 +17,11 @@
 - Alerts about evidence wait up to a week for a channel that is down
 - A full disk no longer stops awas
 - Logs of Docker and Kubernetes containers
+- Access logs of Traefik, HAProxy, Envoy, Tomcat, lighttpd and OpenLiteSpeed, and JSON from nginx
+  or Node.js apps
+- Logs of Redis, MongoDB, PostgreSQL, MySQL and MariaDB with `type: database`
+- More exploit paths and leaked files, and databases or tools that should not be public. There are
+  now 34 rules
 - Cloudflare's addresses are recognised, and not called the attacker
 - Fewer false alarms: scripts such as `thumb.php`, offices that share one address, expired tokens,
   and sites that answer every address with one page

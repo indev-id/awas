@@ -211,14 +211,23 @@ rules:
       - '(?i)invokefunction&function='
       - '(?i)allow_url_include'
       - '(?i)%?\{\(?#(?:_memberaccess|context|cmd)'
-      - '(?i)/(?:wls-wsat|geoserver/wfs|solr/admin/cores)\b'
+      - '(?i)/(?:wls-wsat|geoserver/wfs|solr/admin/cores|nifi-api|jars/upload|druid/indexer|ws/v1/cluster/apps/new-application|api/jsonws/invoke)\b'
+      - '(?i)^/script(?:text)?/?(?:\?|$)'
+      - '(?i)/(?:telescope/requests|_profiler/(?:phpinfo|open|empty)|debug/default/view)'
+      - '(?i)/(?:setup/setupadministrator\.action|pages/createpage-entervariables|template/aui/text-inline\.vm)'
+      - '(?i)/(?:mgmt/tm/util/bash|remote/fgt_lang|dana-na/|\+cscot\+/|vpns/cfg)'
+      - '(?i)/autodiscover/autodiscover\.json.*powershell'
     advice: 'If you run the targeted software, check that it is patched. Otherwise this is background scanning.'
     matches:
       - '/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php'
       - '/actuator/heapdump'
       - '/cgi-bin/luci/;stok=/locale'
       - '/index.php?s=/index/think/app/invokefunction&function=call_user_func_array'
+      - '/scriptText'
+      - '/_profiler/phpinfo'
     benign:
+      - '/description'
+      - '/scripts/app.js'
       - '/actuator/health'
       - '/blog/phpunit-tips'
 
@@ -237,6 +246,11 @@ rules:
       - '(?i)/(?:backup|dump|db|database|site|www)[\w.-]*\.(?:sql|zip|tar|tgz|gz|bak|7z|rar)$'
       - '(?i)\.(?:sql|sqlite3?|bak|swp|old)$'
       - '(?i)/(?:phpinfo|info)\.php$'
+      - '(?i)/\.(?:bash_history|mysql_history|psql_history|pgpass|my\.cnf|s3cfg|dockercfg|pypirc|vault-token|gitlab-ci\.yml)$'
+      - '(?i)/(?:appsettings(?:\.\w+)?\.json|application(?:-\w+)?\.(?:properties|ya?ml)|database\.ya?ml|local\.settings\.json)$'
+      - '(?i)(?:\.tfstate|\.tfvars|\.kdbx|\.ovpn|\.pfx|\.p12|/dump\.rdb)$'
+      - '(?i)/(?:server|private|privkey|ssl)[\w.-]*\.(?:key|pem)$'
+      - '(?i)/(?:firebase-adminsdk|service-?account)[\w-]*\.json$'
     advice: 'If the server answered 200, open the URL yourself. If the file is real, block it and rotate every secret inside it.'
     matches:
       - '/.env'
@@ -245,12 +259,41 @@ rules:
       - '/wp-config.php.bak'
       - '/.env.production'
       - '/app/%2eenv'
+      - '/appsettings.Production.json'
+      - '/infra/terraform.tfstate'
     benign:
+      - '/config.json'
+      - '/application'
       - '/.well-known/acme-challenge/x'
       - '/environment'
       - '/git-basics'
       - '/blog/backup-strategy'
       - '/?f=.env'
+
+  - id: web.exposed-service
+    title: 'Database or tool requested that should not be public'
+    attack: 'T1190'
+    owasp: 'Security Misconfiguration'
+    points: 5
+    cap: 35
+    exposure_floor: 55
+    fields: [path]
+    patterns:
+      - '(?i)^/_(?:cat/|search$|cluster/(?:health|settings|state)|nodes|all_dbs$|utils/)'
+      - '(?i)^/(?:v1\.\d+/)?(?:containers|images)/json$'
+      - '(?i)^/api/v1/namespaces/[^/]+/(?:secrets|pods)'
+      - '(?i)^/(?:v2/keys|v1/agent/self|v1/kv)(?:/|$)'
+      - '(?i)^/debug/(?:pprof|vars)(?:/|$)'
+    advice: 'If the server answered 200, anyone can read it. Elasticsearch, CouchDB, Docker, Kubernetes and Consul must not be reachable from the internet.'
+    matches:
+      - '/_cat/indices'
+      - '/v1.24/containers/json'
+      - '/containers/json'
+      - '/debug/pprof/'
+    benign:
+      - '/products/_search'
+      - '/_next/static/a.js'
+      - '/api/v1/pods'
 
   - id: web.cms-probe
     title: 'Probing for software that is not installed'
@@ -409,3 +452,45 @@ rules:
     points: 30
     cap: 60
     advice: 'Treat the server as compromised: isolate it, keep the logs, and review users, SSH keys, cron jobs and services.'
+
+  - id: db.bruteforce
+    title: 'Failed database logins'
+    attack: 'T1110.001'
+    points: 2
+    cap: 40
+    advice: 'If the address is yours, an app has a wrong password. Otherwise the database can be reached from outside: close its port in the firewall.'
+
+  - id: db.probe
+    title: 'Database probed'
+    attack: 'T1046'
+    points: 3
+    cap: 25
+    advice: 'Close the port of the database for everyone except your own servers.'
+
+  - id: db.success-after-failures
+    title: 'Database login succeeded after many failures'
+    attack: 'T1078'
+    points: 30
+    cap: 60
+    advice: 'Confirm this login now. If it was not you, close the port, change every password, and check which data was read or deleted.'
+
+  - id: db.takeover
+    title: 'Redis takeover'
+    attack: 'T1190'
+    points: 25
+    cap: 60
+    advice: 'Unless you did this yourself, treat the server as compromised: isolate it, and look for new SSH keys, cron jobs and processes. Redis needs a password and must not be reachable from outside.'
+
+  - id: db.dropped
+    title: 'Database deleted'
+    attack: 'T1485'
+    points: 25
+    cap: 45
+    advice: 'Confirm that you deleted it. If not, close the port, restore a backup, and look for a ransom note in a new collection.'
+
+  - id: db.no-password
+    title: 'Database without a password'
+    attack: 'T1190'
+    points: 20
+    cap: 25
+    advice: 'Turn on access control. Open databases are found and wiped within hours.'

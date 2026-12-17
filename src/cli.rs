@@ -383,7 +383,7 @@ fn scan(
     }
     if lines > 0 && unknown == lines {
         bail!(
-            "no line was understood. awas reads auth.log, and access logs in the 'combined' format or Caddy's JSON"
+            "no line was understood. awas reads auth.log, access logs of web servers, and logs of Redis, MongoDB, PostgreSQL, MySQL and MariaDB"
         );
     }
     incidents.extend(engine.into_ranked());
@@ -446,9 +446,28 @@ fn init(path: &Path) -> Result<()> {
         "/var/log/apache2/*access.log",
         "/var/log/httpd/*access_log",
         "/var/log/caddy/*.log",
+        "/var/log/lighttpd/*access.log",
+        "/var/log/haproxy.log",
+        "/var/log/traefik/*access*.log",
+        "/usr/local/lsws/logs/*access.log",
+        "/var/log/tomcat*/localhost_access_log*.txt",
     ] {
         if !crate::watch::expand_path(dir).is_empty() {
             let _ = writeln!(sources, "  - type: web\n    path: {dir}");
+        }
+    }
+    for dir in [
+        "/var/log/redis/*.log",
+        "/var/log/valkey/*.log",
+        "/var/log/mongodb/*.log",
+        "/var/log/postgresql/*.log",
+        "/var/lib/pgsql/data/log/*.log",
+        "/var/log/mysql/error.log",
+        "/var/log/mysqld.log",
+        "/var/log/mariadb/*.log",
+    ] {
+        if !crate::watch::expand_path(dir).is_empty() {
+            let _ = writeln!(sources, "  - type: database\n    path: {dir}");
         }
     }
     let found = !sources.is_empty();

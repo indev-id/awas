@@ -240,6 +240,7 @@ impl Watcher {
             let (path, format) = match source {
                 Source::Ssh { path } => (path, Format::Auth),
                 Source::Web { path } => (path, Format::Web),
+                Source::Database { path } => (path, Format::Database),
                 Source::Journald {} => continue,
             };
             let found = expand_path(path);
@@ -763,8 +764,8 @@ impl LogFile {
         let (all, bad) = self.recent;
         if all >= 100 || (all >= 20 && bad == all) {
             self.recent = (0, 0);
-            self.problem =
-                (bad * 2 > all).then(|| "most lines are not understood; try `awas doctor`".into());
+            self.problem = (bad * 100 > all * self.format.tolerance())
+                .then(|| "most lines are not understood; try `awas doctor`".into());
         }
         // Only new lines can tell whether the clocks agree.
         let live = self.caught_up.is_some_and(|at| now - at <= patience);
