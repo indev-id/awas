@@ -1,5 +1,6 @@
 //! The watcher: reads every source, scores, saves and notifies, at a fixed interval.
 
+use crate::ai::Ai;
 use crate::config::{Config, Source};
 use crate::detect::Detector;
 use crate::engine::Engine;
@@ -42,6 +43,7 @@ pub struct Watcher {
     engine: Engine,
     detector: Detector,
     notifier: Notifier,
+    ai: Ai,
     files: BTreeMap<String, LogFile>,
     journal: Option<Journal>,
     health: BTreeMap<String, Health>,
@@ -88,6 +90,7 @@ impl Watcher {
             .any(|s| matches!(s, Source::Journald {}))
             .then(|| Journal::new(cursor, from_start));
         let notifier = Notifier::new(&config.notifications, &config.alerts, &config.server);
+        let ai = Ai::new(&config.ai);
         let mut watcher = Self {
             rules,
             allow,
@@ -95,6 +98,7 @@ impl Watcher {
             engine,
             detector,
             notifier,
+            ai,
             journal,
             config,
             files: BTreeMap::new(),
@@ -197,11 +201,18 @@ impl Watcher {
             self.save(finished, now)?;
         }
 
-        let told = self
-            .notifier
-            .send_due(self.engine.open_mut(), &self.rules, now);
-        if !told.is_empty() {
-            told.iter()
+        // Saved before asking, so a slow answer cannot lose an incident.
+        let min = self.config.alerts.min_level;
+        let mut touched = self
+            .ai
+            .review(self.engine.open_mut(), &self.rules, min, now);
+        touched.extend(
+            self.notifier
+                .send_due(self.engine.open_mut(), &self.rules, now),
+        );
+        if !touched.is_empty() {
+            touched
+                .iter()
                 .for_each(|source| self.engine.mark_changed(source));
             let changed = self.engine.take_changed();
             self.store.save(&changed, &[])?;

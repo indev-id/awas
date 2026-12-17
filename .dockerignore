@@ -4,3 +4,4 @@
 /awas.toml
 .DS_Store
 .git
+.env

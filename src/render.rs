@@ -1,7 +1,8 @@
 //! Terminal and JSON output.
 
+use crate::ai::Opinion;
 use crate::engine::{Incident, Level};
-use crate::notify::main_rule;
+use crate::notify::{main_rule, verdict_text};
 use crate::rules::Rules;
 use chrono::{DateTime, Local};
 use serde_json::{Value, json};
@@ -168,6 +169,7 @@ pub fn explain(incident: &Incident, rules: &Rules, style: &Style) -> String {
         "\n{}",
         style.dim("Points fade with time; the incident keeps its highest score.")
     );
+    out += &opinion(&incident.ai, style);
     if !incident.targets.is_empty() {
         let targets: Vec<&str> = incident.targets.iter().map(String::as_str).collect();
         let _ = writeln!(
@@ -176,6 +178,31 @@ pub fn explain(incident: &Incident, rules: &Rules, style: &Style) -> String {
             style.bold("Targets"),
             targets.join("\n  ")
         );
+    }
+    out
+}
+
+pub fn opinion(ai: &Opinion, style: &Style) -> String {
+    let mut out = String::new();
+    if let Some(verdict) = &ai.verdict {
+        let _ = writeln!(
+            out,
+            "\n{}\n  {}",
+            style.bold("AI classifier"),
+            verdict_text(verdict)
+        );
+    }
+    if let Some(explanation) = &ai.explanation {
+        let _ = writeln!(
+            out,
+            "\n{} {}\n  {}",
+            style.bold("AI explanation"),
+            style.dim("(can be wrong)"),
+            explanation.summary
+        );
+        for step in &explanation.steps {
+            let _ = writeln!(out, "  - {step}");
+        }
     }
     out
 }
@@ -210,5 +237,6 @@ pub fn describe(incident: &Incident, rules: &Rules) -> Value {
         "evidence": incident.evidence.iter().map(|(_, reason)| reason).collect::<Vec<_>>(),
         "targets": incident.targets,
         "findings": findings,
+        "ai": {"verdict": incident.ai.verdict, "explanation": incident.ai.explanation},
     })
 }

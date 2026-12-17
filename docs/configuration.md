@@ -60,6 +60,39 @@ A webhook gets JSON with `version`, `type` (`incident`, `digest` or `test`), `se
 `text`. For incidents, `incident` has the same fields as `awas explain <ID> --json`. Parts of
 it are written by attackers: never run it, and treat it as data if you pass it to an AI.
 
+## AI
+
+Optional, with your own keys. Without this section awas never contacts an AI.
+
+```yaml
+ai:
+  classifier:                        # Jev, by TypeSafe: a second opinion on unclear cases
+    api_key: ${TYPESAFE_API_KEY}
+  explainer:                         # a plain explanation in the alert
+    provider: anthropic
+    api_key: ${ANTHROPIC_API_KEY}
+    model: claude-opus-5-5           # the default
+  max_per_hour: 30                   # for each of the two
+```
+
+`provider: openai` works with OpenAI, OpenRouter, Ollama and other servers that speak the same
+language. It needs a `model`, and a `url` unless you use OpenAI:
+
+```yaml
+ai:
+  explainer:
+    provider: openai
+    url: http://localhost:11434/v1   # Ollama: nothing leaves this server
+    model: your-model
+```
+
+- **It can raise a level to high, and nothing else.** It can't lower a score, reach critical or
+  hold back an alert. Without an answer you get the normal alert.
+- **What is sent:** the findings, with secrets removed, one shortened example each, and the
+  names of user accounts involved. Not your server's name, and not the attacker's address. See
+  it for any incident with `awas explain <ID> --ai-preview`.
+- Test your keys with `awas test-ai`. It asks about an invented incident.
+
 ## Your own rules
 
 Put `.yaml` files in `rules_dir`. A rule with an existing id replaces that rule, and

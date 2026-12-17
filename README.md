@@ -17,6 +17,7 @@ works after 34 failures is an alert.
 - **Explained**: every point and what to do next, without any AI or account
 - **Light**: one program of about 7 MB, around 20 MB of memory, no open ports
 - **Private**: nothing leaves your server except the alerts you set up
+- **AI if you want it**: [your own key](docs/configuration.md#ai), or a local model. It can't hide an attack
 
 ## Try it
 
@@ -85,9 +86,7 @@ is short and worth reading.
 ## Next
 
 - Discord, Microsoft Teams and email
-- Optional AI with your own key: a second opinion on unclear cases, and a plain explanation.
-  It can never lower a score
-- Several servers: agents that report to one host
+- Several servers: agents that report to one host, so keys and channels are set up once
 - New SSH keys, cron jobs and shell history
 
 awas is at 0.x: commands and configuration can still [change](CHANGELOG.md).

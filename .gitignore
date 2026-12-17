@@ -3,3 +3,4 @@
 *.db-journal
 /awas.yaml
 .DS_Store
+.env

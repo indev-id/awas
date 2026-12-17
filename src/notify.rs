@@ -1,11 +1,13 @@
 //! Alerts and the daily summary, sent to Slack, Telegram or any webhook.
 
+use crate::ai::Verdict;
 use crate::config::{Alerts, Channel};
 use crate::engine::{Hit, Incident, Level, rank};
+use crate::http;
 use crate::render::{clock, describe};
 use crate::rules::{Rule, Rules};
 use crate::store::count_levels;
-use anyhow::{Result, bail};
+use anyhow::Result;
 use serde_json::{Value, json};
 use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
@@ -45,13 +47,7 @@ impl Notifier {
             channels: channels.collect(),
             alerts: alerts.clone(),
             server: server.to_string(),
-            // No redirects: the secret in the address must not travel to another host.
-            agent: ureq::Agent::config_builder()
-                .timeout_global(Some(Duration::from_secs(10)))
-                .max_redirects(0)
-                .max_redirects_will_error(true)
-                .build()
-                .into(),
+            agent: http::agent(Duration::from_secs(10)),
             state: HashMap::new(),
         }
     }
@@ -129,35 +125,26 @@ fn is_due(incident: &Incident, channel: &str) -> bool {
 }
 
 fn send(agent: &ureq::Agent, channel: &Channel, text: &str, payload: &Value) -> Result<()> {
-    let (request, body) = match channel {
-        Channel::Slack { webhook_url } => (
-            agent.post(webhook_url),
-            json!({"text": slack_escape(text), "unfurl_links": false}),
-        ),
-        Channel::Telegram { bot_token, chat_id } => (
-            agent.post(format!(
-                "https://api.telegram.org/bot{bot_token}/sendMessage"
-            )),
-            // No parse_mode: the text is shown as it is.
-            json!({"chat_id": chat_id.to_string(), "text": text,
-                   "link_preview_options": {"is_disabled": true}}),
-        ),
-        Channel::Webhook { url, bearer_token } => {
-            let mut request = agent.post(url);
-            if let Some(token) = bearer_token {
-                request = request.header("Authorization", format!("Bearer {token}"));
-            }
-            (request, payload.clone())
+    match channel {
+        Channel::Slack { webhook_url } => {
+            let body = json!({"text": slack_escape(text), "unfurl_links": false});
+            http::post(agent, webhook_url, &[], &body)
         }
-    };
-    // Never print the error as it is: it can contain the address, and that is a secret.
-    match request.send_json(&body) {
-        Ok(_) => Ok(()),
-        Err(ureq::Error::StatusCode(code)) => bail!("the server answered {code}"),
-        Err(ureq::Error::Timeout(_)) => bail!("no answer in time"),
-        Err(ureq::Error::HostNotFound) => bail!("the host was not found"),
-        Err(ureq::Error::BadUri(_)) => bail!("the address is not valid"),
-        Err(_) => bail!("cannot connect"),
+        Channel::Telegram { bot_token, chat_id } => {
+            let url = format!("https://api.telegram.org/bot{bot_token}/sendMessage");
+            // No parse_mode: the text is shown as it is.
+            let body = json!({"chat_id": chat_id.to_string(), "text": text,
+                              "link_preview_options": {"is_disabled": true}});
+            http::post(agent, &url, &[], &body)
+        }
+        Channel::Webhook { url, bearer_token } => {
+            let key = bearer_token.as_ref().map(|token| format!("Bearer {token}"));
+            let headers: Vec<(&str, &str)> = key
+                .iter()
+                .map(|key| ("Authorization", key.as_str()))
+                .collect();
+            http::post(agent, url, &headers, payload)
+        }
     }
 }
 
@@ -201,8 +188,34 @@ pub fn alert_text(incident: &Incident, rules: &Rules, server: &str) -> String {
     if let Some(rule) = main_rule(incident, rules).filter(|r| !r.advice.is_empty()) {
         let _ = writeln!(text, "Next: {}", rule.advice);
     }
+    if let Some(verdict) = &incident.ai.verdict {
+        let _ = writeln!(text, "AI classifier: {}", verdict_text(verdict));
+    }
+    if let Some(explanation) = &incident.ai.explanation {
+        let _ = writeln!(
+            text,
+            "AI explanation (can be wrong): {}",
+            defang(&explanation.summary)
+        );
+        for step in &explanation.steps {
+            let _ = writeln!(text, "  - {}", defang(step));
+        }
+    }
     let _ = write!(text, "Details: awas explain {}", incident.id);
     text
+}
+
+pub fn verdict_text(verdict: &Verdict) -> String {
+    let raised = if verdict.raised {
+        "; this raised the level to high"
+    } else {
+        ""
+    };
+    format!(
+        "{} ({:.0}% sure){raised}",
+        verdict.kind.describe(),
+        verdict.confidence * 100.0
+    )
 }
 
 /// The most serious finding: evidence of success comes before mere attempts.

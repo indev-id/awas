@@ -4,6 +4,7 @@
 //! Attempts alone never score above [`ATTEMPT_CAP`]: "critical" always means there is evidence
 //! that something worked.
 
+use crate::ai::Opinion;
 use crate::detect::Signal;
 use crate::rules::Rules;
 use serde::{Deserialize, Serialize};
@@ -75,6 +76,8 @@ pub struct Incident {
     /// The highest level each channel was told about.
     #[serde(default)]
     pub notified: BTreeMap<String, Level>,
+    #[serde(default)]
+    pub ai: Opinion,
 }
 
 impl Incident {
@@ -171,6 +174,7 @@ impl Engine {
                 targets: BTreeSet::new(),
                 evidence: Vec::new(),
                 notified: BTreeMap::new(),
+                ai: Opinion::default(),
             }
         });
         incident.add(signal, rule.points, rule.cap, self.half_life);

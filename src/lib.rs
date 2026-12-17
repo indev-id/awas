@@ -2,11 +2,13 @@
 //!
 //! The flow is: `tail` or `journal` -> `parse` -> `detect` -> `engine` -> `store` and `notify`.
 
+pub mod ai;
 pub mod cli;
 pub mod config;
 pub mod detect;
 pub mod doctor;
 pub mod engine;
+pub mod http;
 pub mod journal;
 pub mod net;
 pub mod notify;

@@ -1,5 +1,6 @@
 //! The commands.
 
+use crate::ai::{Ai, facts};
 use crate::config::{Config, SYSTEM_CONFIG, hostname};
 use crate::detect::Detector;
 use crate::engine::{Engine, Incident, Level, rank};
@@ -10,7 +11,7 @@ use crate::render::{Style, ago, describe, explain, incident_table};
 use crate::rules::Rules;
 use crate::store::{Store, count_levels};
 use crate::watch::{HEARTBEAT, Health, Watcher};
-use crate::{doctor, tail};
+use crate::{doctor, render, tail};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -75,6 +76,12 @@ enum Command {
         id: i64,
         #[arg(long)]
         json: bool,
+        /// Ask the configured AI now
+        #[arg(long, conflicts_with = "json")]
+        ai: bool,
+        /// Print exactly what an AI would get, and send nothing
+        #[arg(long, conflicts_with_all = ["json", "ai"])]
+        ai_preview: bool,
     },
     /// Check the setup, and show what awas cannot see
     Doctor,
@@ -86,6 +93,8 @@ enum Command {
     },
     /// Send a test message to every channel
     TestNotify,
+    /// Ask the configured AI about an invented incident
+    TestAi,
 }
 
 pub fn main() -> ExitCode {
@@ -126,16 +135,26 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Init { path } => init(path)?,
         Command::Watch { once, from_start } => watch(config()?, *once, *from_start, now)?,
         Command::Status { hours, json } => return status(&config()?, *hours, *json, now, &style),
-        Command::Explain { id, json } => {
+        Command::Explain {
+            id,
+            json,
+            ai,
+            ai_preview,
+        } => {
             let config = config()?;
             let rules = Rules::load(config.rules_dir.as_deref())?;
             let incident = Store::open_read_only(&config.database())?
                 .incident(*id)?
                 .with_context(|| format!("there is no incident {id}"))?;
-            if *json {
+            if *ai_preview {
+                print(&format!("{:#}\n", facts(&incident, &rules)))?;
+            } else if *json {
                 print(&format!("{:#}\n", describe(&incident, &rules)))?;
             } else {
                 print(&explain(&incident, &rules, &style))?;
+            }
+            if *ai {
+                return ask_ai(&config, &incident, &rules, &style);
             }
         }
         Command::Doctor => {
@@ -169,6 +188,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 print(&out)?;
             }
         }
+        Command::TestAi => {
+            let config = config()?;
+            let rules = Rules::load(config.rules_dir.as_deref())?;
+            let incident = invented(&rules, now).context("cannot build the example")?;
+            return ask_ai(&config, &incident, &rules, &style);
+        }
         Command::TestNotify => {
             let config = config()?;
             if !config.missing_env.is_empty() {
@@ -200,6 +225,56 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn ask_ai(config: &Config, incident: &Incident, rules: &Rules, style: &Style) -> Result<ExitCode> {
+    if !config.missing_env.is_empty() {
+        bail!(
+            "these environment variables are not set: {}",
+            config.missing_env.join(", ")
+        );
+    }
+    let ai = Ai::new(&config.ai);
+    if !ai.is_on() {
+        bail!("no AI configured; see `ai` in docs/configuration.md");
+    }
+    let mut code = ExitCode::SUCCESS;
+    for (name, result) in ai.ask(incident, rules) {
+        match result {
+            Ok(opinion) => print(&render::opinion(&opinion, style))?,
+            Err(error) => {
+                println!("\n{name}: {error:#}");
+                code = ExitCode::FAILURE;
+            }
+        }
+    }
+    Ok(code)
+}
+
+/// A believable incident from invented log lines.
+fn invented(rules: &Rules, now: i64) -> Option<Incident> {
+    let time = chrono::DateTime::from_timestamp(now, 0)?.format("%d/%b/%Y:%H:%M:%S +0000");
+    let mut detector = Detector::default();
+    let mut engine = Engine::new(60.0, 1, Vec::new());
+    for (target, status, bytes) in [
+        ("/.git/config", 404, 150),
+        (
+            "/products?id=1%27%20UNION%20SELECT%20null,version()--",
+            500,
+            90,
+        ),
+        ("/products?id=1%27%20AND%20sleep(5)--", 200, 4100),
+        ("/.env", 200, 812),
+    ] {
+        let line = format!(
+            r#"192.0.2.44 - - [{time}] "GET {target} HTTP/1.1" {status} {bytes} "-" "sqlmap/1.8""#
+        );
+        let record = parse_line(Format::Web, &line, now)?;
+        for signal in detector.observe(&record, rules, &Allowlist::default(), 24) {
+            engine.apply(&signal, rules);
+        }
+    }
+    engine.into_ranked().into_iter().next()
 }
 
 fn print(text: &str) -> Result<()> {

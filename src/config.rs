@@ -1,5 +1,6 @@
 //! The configuration file, `awas.yaml`.
 
+use crate::ai::AiConfig;
 use crate::engine::Level;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -27,6 +28,7 @@ pub struct Config {
     pub sources: Vec<Source>,
     pub alerts: Alerts,
     pub notifications: Vec<Channel>,
+    pub ai: AiConfig,
     /// `${NAME}` references without a value.
     #[serde(skip)]
     pub missing_env: Vec<String>,
@@ -46,6 +48,7 @@ impl Default for Config {
             sources: Vec::new(),
             alerts: Alerts::default(),
             notifications: Vec::new(),
+            ai: AiConfig::default(),
             missing_env: Vec::new(),
         }
     }
@@ -149,6 +152,7 @@ impl Config {
             bail!("digest_hour must be between 0 and 23");
         }
         crate::net::Allowlist::new(&config.allowlist)?;
+        config.ai.check()?;
         for channel in &config.notifications {
             if let Channel::Slack { webhook_url: url } = channel
                 && !url.starts_with("https://")
