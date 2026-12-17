@@ -6,6 +6,7 @@ use crate::engine::{Hit, Incident, Level, rank};
 use crate::http;
 use crate::render::{clock, describe};
 use crate::rules::{Rule, Rules};
+use crate::slack;
 use crate::store::count_levels;
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -88,7 +89,8 @@ impl Notifier {
                     "version": 1, "type": "incident", "server": self.server, "text": text,
                     "incident": describe(incident, rules),
                 });
-                match send(&self.agent, channel, &text, &payload) {
+                let blocks = || slack::alert(incident, rules, &self.server);
+                match send(&self.agent, channel, &text, &payload, blocks) {
                     Ok(()) => {
                         state.sent.push_back(now);
                         state.failures = 0;
@@ -109,10 +111,23 @@ impl Notifier {
 
     /// Sends one text to every channel.
     pub fn broadcast(&self, kind: &str, text: &str) -> Vec<(String, Result<()>)> {
+        self.broadcast_with(kind, text, &Value::Null)
+    }
+
+    /// The same, with Slack's layout for it.
+    pub fn broadcast_with(
+        &self,
+        kind: &str,
+        text: &str,
+        blocks: &Value,
+    ) -> Vec<(String, Result<()>)> {
         let payload = json!({"version": 1, "type": kind, "server": self.server, "text": text});
         self.channels
             .iter()
-            .map(|(name, channel)| (name.clone(), send(&self.agent, channel, text, &payload)))
+            .map(|(name, channel)| {
+                let sent = send(&self.agent, channel, text, &payload, || blocks.clone());
+                (name.clone(), sent)
+            })
             .collect()
     }
 }
@@ -124,11 +139,29 @@ fn is_due(incident: &Incident, channel: &str) -> bool {
         .is_none_or(|told| *told < incident.level)
 }
 
-fn send(agent: &ureq::Agent, channel: &Channel, text: &str, payload: &Value) -> Result<()> {
+fn send(
+    agent: &ureq::Agent,
+    channel: &Channel,
+    text: &str,
+    payload: &Value,
+    blocks: impl FnOnce() -> Value,
+) -> Result<()> {
     match channel {
         Channel::Slack { webhook_url } => {
-            let body = json!({"text": slack_escape(text), "unfurl_links": false});
-            http::post(agent, webhook_url, &[], &body)
+            let mut body = json!({"text": slack::escape(text), "unfurl_links": false});
+            let blocks = blocks();
+            if blocks.is_null() {
+                return http::post(agent, webhook_url, &[], &body);
+            }
+            body["blocks"] = blocks;
+            let sent = http::post(agent, webhook_url, &[], &body);
+            let refused = |e: &anyhow::Error| matches!(e.downcast_ref(), Some(http::Answered(400)));
+            if sent.as_ref().is_err_and(refused) {
+                // A plain alert is better than none.
+                let body = json!({"text": body["text"], "unfurl_links": false});
+                return http::post(agent, webhook_url, &[], &body);
+            }
+            sent
         }
         Channel::Telegram { bot_token, chat_id } => {
             let url = format!("https://api.telegram.org/bot{bot_token}/sendMessage");
@@ -148,66 +181,89 @@ fn send(agent: &ureq::Agent, channel: &Channel, text: &str, payload: &Value) -> 
     }
 }
 
-/// Keeps log text from becoming a mention such as `<!channel>` or a link.
-fn slack_escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
 /// Keeps chat apps from turning an attacker's address into something to click.
-fn defang(text: &str) -> String {
+pub(crate) fn defang(text: &str) -> String {
     text.replace("://", "[:]//").replace('@', "(at)")
 }
 
+pub(crate) fn shorten(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let start: String = text.chars().take(max - 1).collect();
+    format!("{start}…")
+}
+
+/// The alert as plain text: what happened, what to do, then the details.
 pub fn alert_text(incident: &Incident, rules: &Rules, server: &str) -> String {
-    let mut hits: Vec<_> = incident.rules.iter().collect();
-    hits.sort_by(|a, b| b.1.points.total_cmp(&a.1.points));
-    let title = |id: &str| rules.get(id).map_or(id.to_string(), |r| r.title.clone());
+    let main = main_rule(incident, rules);
     let mut text = format!(
-        "[{}] {}: {}\nScore {:.0}/100, {} events, {} to {}\n",
+        "[{}] {}: {}\n",
         incident.level.name().to_uppercase(),
         place(incident, server),
-        defang(&incident.source),
-        incident.score,
-        incident.events,
-        clock(incident.first_seen),
-        clock(incident.last_seen),
+        main.map_or("Suspicious activity", |r| r.title.as_str()),
     );
     for (_, reason) in &incident.evidence {
         let _ = writeln!(text, "! {}", defang(reason));
     }
-    for (id, hit) in hits.iter().take(5) {
-        let _ = writeln!(
-            text,
-            "- {} ({}x): {}",
-            title(id),
-            hit.count,
-            defang(&hit.sample)
-        );
+    let (first, last) = (clock(incident.first_seen), zoned(incident.last_seen));
+    let _ = writeln!(
+        text,
+        "\nFrom: {}\nScore: {:.0} of 100, {} events",
+        defang(&incident.source),
+        incident.score,
+        incident.events,
+    );
+    if incident.last_seen - incident.first_seen < 60 {
+        let _ = writeln!(text, "Seen: {last}");
+    } else {
+        let _ = writeln!(text, "Seen: {first} to {last}");
     }
-    if let Some(rule) = main_rule(incident, rules).filter(|r| !r.advice.is_empty()) {
-        let _ = writeln!(text, "Next: {}", rule.advice);
-    }
-    if let Some(verdict) = &incident.ai.verdict {
-        let _ = writeln!(text, "AI classifier: {}", verdict_text(verdict));
+    if let Some(rule) = main.filter(|r| !r.advice.is_empty()) {
+        let _ = writeln!(text, "\nWhat to do: {}", rule.advice);
     }
     if let Some(explanation) = &incident.ai.explanation {
         let _ = writeln!(
             text,
-            "AI explanation (can be wrong): {}",
+            "\nAI explanation (can be wrong): {}",
             defang(&explanation.summary)
         );
-        for step in &explanation.steps {
-            let _ = writeln!(text, "  - {}", defang(step));
+        for (i, step) in explanation.steps.iter().enumerate() {
+            let _ = writeln!(text, "{}. {}", i + 1, defang(step));
         }
+    }
+    let mut hits: Vec<_> = incident.rules.iter().collect();
+    hits.sort_by(|a, b| b.1.points.total_cmp(&a.1.points));
+    text.push_str("\nWhat awas saw:\n");
+    for (id, hit) in hits.iter().take(5) {
+        let title = rules.get(id).map_or(id.as_str(), |r| r.title.as_str());
+        let _ = write!(text, "- {title}, {}x", hit.count);
+        if !hit.sample.is_empty() {
+            let _ = write!(text, ": {}", shorten(&defang(&hit.sample), 120));
+        }
+        text.push('\n');
+    }
+    text.push('\n');
+    if let Some(verdict) = &incident.ai.verdict {
+        let _ = writeln!(text, "AI classifier: {}", verdict_text(verdict));
     }
     let _ = write!(text, "Details: awas explain {}", incident.id);
     text
 }
 
+/// With the time zone, because the reader may be in another one.
+fn zoned(ts: i64) -> String {
+    chrono::DateTime::from_timestamp(ts, 0)
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M (UTC%:z)")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
 /// The servers where it was seen.
-fn place(incident: &Incident, server: &str) -> String {
+pub(crate) fn place(incident: &Incident, server: &str) -> String {
     let names: Vec<&str> = incident
         .servers
         .iter()

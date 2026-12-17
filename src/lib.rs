@@ -17,6 +17,7 @@ pub mod notify;
 pub mod parse;
 pub mod render;
 pub mod rules;
+pub mod slack;
 pub mod store;
 pub mod tail;
 pub mod text;

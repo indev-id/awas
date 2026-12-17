@@ -12,6 +12,7 @@ use crate::net::Allowlist;
 use crate::notify::{Notifier, digest_text};
 use crate::parse::{Format, Record, parse_line};
 use crate::rules::Rules;
+use crate::slack;
 use crate::store::{Save, Store};
 use crate::tail::{Position, Tail};
 use anyhow::{Context, Result, bail};
@@ -434,22 +435,25 @@ impl Watcher {
             return Ok(());
         }
         let mut incidents = self.store.incidents_since(now - DAY)?;
-        let mut text = digest_text(&mut incidents, &self.rules, &self.config.server);
         let agents = self.store.agents()?;
-        if !agents.is_empty() {
-            let silent: Vec<&str> = agents
-                .iter()
-                .filter(|a| a.silent)
-                .map(|a| a.name.as_str())
-                .collect();
-            text += &format!("\nAgents: {}, silent: ", agents.len());
-            text += &if silent.is_empty() {
-                "none".to_string()
-            } else {
-                silent.join(", ")
-            };
-        }
-        for (name, result) in self.notifier.broadcast("digest", &text) {
+        let silent: Vec<&str> = agents
+            .iter()
+            .filter(|a| a.silent)
+            .map(|a| a.name.as_str())
+            .collect();
+        let agents = match (agents.len(), silent.is_empty()) {
+            (0, _) => String::new(),
+            (n, true) => format!("Agents: {n}, all reporting"),
+            (n, false) => format!("Agents: {n}, silent: {}", silent.join(", ")),
+        };
+        let server = &self.config.server;
+        let blocks = slack::digest(&mut incidents, &self.rules, server, &agents);
+        let text = digest_text(&mut incidents, &self.rules, server);
+        let text = format!("{text}\n{agents}");
+        for (name, result) in self
+            .notifier
+            .broadcast_with("digest", text.trim_end(), &blocks)
+        {
             if let Err(error) = result {
                 eprintln!("{name}: daily summary not sent: {error}");
             }

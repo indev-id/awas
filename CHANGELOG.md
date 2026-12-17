@@ -16,5 +16,5 @@ First release.
 - `scan` checks log files once, without any setup
 - `watch` follows SSH, sudo, nginx, Apache, Caddy and journald logs
 - 27 rules, with a score per source that grows with evidence and fades with time
-- Alerts through Slack, Telegram and webhooks, and a daily summary
+- Alerts through Slack (with its own compact layout), Telegram and webhooks, and a daily summary
 - `status`, `explain`, `doctor`, `rules` and `test-notify`

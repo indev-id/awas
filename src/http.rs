@@ -51,6 +51,18 @@ fn request(
     finish(request.send_json(body))
 }
 
+/// An unexpected HTTP status.
+#[derive(Debug)]
+pub struct Answered(pub u16);
+
+impl std::fmt::Display for Answered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the server answered {}", self.0)
+    }
+}
+
+impl std::error::Error for Answered {}
+
 type Response = ureq::http::Response<ureq::Body>;
 
 fn finish(result: Result<Response, ureq::Error>) -> Result<Response> {
@@ -59,7 +71,7 @@ fn finish(result: Result<Response, ureq::Error>) -> Result<Response> {
         Ok(response) => Ok(response),
         Err(ureq::Error::StatusCode(401 | 403)) => bail!("the key was refused"),
         Err(ureq::Error::StatusCode(429)) => bail!("too many requests"),
-        Err(ureq::Error::StatusCode(code)) => bail!("the server answered {code}"),
+        Err(ureq::Error::StatusCode(code)) => Err(Answered(code).into()),
         Err(ureq::Error::Timeout(_)) => bail!("no answer in time"),
         Err(ureq::Error::HostNotFound) => bail!("the host was not found"),
         Err(ureq::Error::BadUri(_)) => bail!("the address is not valid"),
