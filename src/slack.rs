@@ -5,7 +5,7 @@
 
 use crate::engine::{Incident, Level, rank};
 use crate::net::is_cloudflare_source;
-use crate::notify::{defang, main_rule, place, shorten, verdict_text};
+use crate::notify::{NAME, defang, main_rule, place, shorten, verdict_text};
 use crate::rules::Rules;
 use crate::store::count_levels;
 use serde_json::{Value, json};
@@ -97,7 +97,10 @@ pub fn alert(incident: &Incident, rules: &Rules, server: &str) -> Value {
     }));
 
     let mut blocks = vec![
-        title(&format!("{} *{level}: {name}*", icon(incident.level))),
+        title(&format!(
+            "{} *{NAME} · {level}: {name}*",
+            icon(incident.level)
+        )),
         small(&format!("{}{proxy} on {place}", code(&incident.source))),
         code_box(&lines),
         small(&format!(
@@ -135,7 +138,7 @@ pub fn alert(incident: &Incident, rules: &Rules, server: &str) -> Value {
 /// `agents` is one line about the other servers, or empty.
 pub fn digest(incidents: &mut [Incident], rules: &Rules, server: &str, agents: &str) -> Value {
     let server = escape(&shorten(&defang(server), 200));
-    let mut blocks = vec![title(&format!("*Daily summary:* {server}"))];
+    let mut blocks = vec![title(&format!("*{NAME} daily summary:* {server}"))];
     if incidents.is_empty() {
         blocks.push(small("✅ Nothing suspicious in the last 24 hours."));
     } else {

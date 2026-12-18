@@ -217,7 +217,7 @@ fn hijacked_or_refused_explanations_are_dropped_but_the_alert_stays() {
         assert!(found.ai.explanation.is_none());
         let text = alert_text(&found, &rules, "web-1");
         assert!(
-            text.starts_with("[HIGH]") && !text.contains("evil"),
+            text.starts_with("Awas [HIGH]") && !text.contains("evil"),
             "{text}"
         );
     }

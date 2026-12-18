@@ -117,6 +117,8 @@ Each channel hears about an incident once, and again when its level rises or the
 More evidence of the same kind is told once an hour at most. A channel that fails is tried again
 later, and evidence is kept for it up to a week.
 
+Every message starts with "Awas", so it can't be mixed up with alerts from other tools.
+
 A webhook gets JSON with `version`, `type` (`incident`, `digest`, `awas` or `test`), `server` and
 `text`. For incidents, `incident` has the same fields as `awas explain <ID> --json`. Parts of
 it are written by attackers: never run it, and treat it as data if you pass it to an AI.

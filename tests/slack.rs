@@ -118,3 +118,44 @@ fn refused_layout_is_sent_as_text() {
         }
     }
 }
+
+#[test]
+fn every_message_says_awas() {
+    let rules = Rules::load(None).unwrap();
+    let (slack_url, slack_sent) = server(vec![(200, "ok".into()); 3]);
+    let (hook_url, hook_sent) = server(vec![(200, "ok".into()); 3]);
+    let channels = [
+        Channel::Slack {
+            webhook_url: slack_url,
+        },
+        Channel::Webhook {
+            url: hook_url,
+            bearer_token: None,
+        },
+    ];
+    let mut notifier = Notifier::new(&channels, &Alerts::default(), "web-1");
+    let mut found = incident(&rules);
+    let now = found.last_seen;
+    notifier.send_due(std::iter::once(&mut found), &rules, now);
+    // A message written without the name, as a later one might be.
+    notifier.broadcast("awas", "something new");
+    let digest = slack::digest(&mut [found], &rules, "web-1", "");
+    notifier.broadcast_with("digest", "a summary", &digest);
+
+    let body =
+        |r: String| -> Value { serde_json::from_str(r.split_once("\r\n\r\n").unwrap().1).unwrap() };
+    let slack: Vec<Value> = slack_sent.try_iter().map(body).collect();
+    let hook: Vec<Value> = hook_sent.try_iter().map(body).collect();
+    assert_eq!((slack.len(), hook.len()), (3, 3));
+    for message in slack.iter().chain(&hook) {
+        assert!(
+            message["text"].as_str().unwrap().starts_with("Awas"),
+            "{message}"
+        );
+    }
+    assert_eq!(hook[1]["text"], "Awas: something new");
+    for message in [&slack[0], &slack[2]] {
+        let title = message["blocks"][0]["text"]["text"].as_str().unwrap();
+        assert!(title.contains("Awas"), "{title}");
+    }
+}
