@@ -241,7 +241,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let mut failed = false;
             for (name, result) in notifier.broadcast(
                 "test",
-                &format!("awas on {} can reach you here.", config.server),
+                &format!("Awas on {} can reach you here.", config.server),
             ) {
                 match result {
                     Ok(()) => println!("{name}: sent"),

@@ -103,7 +103,9 @@ check "nothing missed or repeated, as without agents" "$((before + 2)) $((before
 while [ $(($(date +%s) - stopped)) -lt 150 ]; do sleep 2; done
 # The main server restarted, so it gives agents two new minutes.
 sleep 60
-check "stopped agent is noticed" 1 "$(dc logs --no-log-prefix hook | grep -c '^MAIN .SILENT. agent-ssh')"
+check "stopped agent is noticed" 1 "$(dc logs --no-log-prefix hook | grep -c '^MAIN Awas .SILENT. agent-ssh')"
+
+check "every message says Awas" 0 "$(dc logs --no-log-prefix hook | grep -c '^UNBRANDED' || true)"
 
 echo "Alerts"
 alerts=$(dc logs --no-log-prefix hook | grep '^ALERT' | sort)

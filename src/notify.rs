@@ -21,6 +21,9 @@ const HOUR: i64 = 3_600;
 /// After awas was down for long, old alerts below critical only appear in `status`.
 const STALE: i64 = 24 * HOUR;
 
+/// Every message starts with this, so it can't be taken for another tool's.
+pub const NAME: &str = "Awas";
+
 /// Telegram allows 4,096 characters.
 const MAX_TEXT: usize = 3_500;
 /// For critical alerts, in case a hacked agent invents them.
@@ -191,6 +194,10 @@ fn send(
     payload: &Value,
     blocks: impl FnOnce() -> Value,
 ) -> Result<()> {
+    let text = &branded(text);
+    let mut payload = payload.clone();
+    payload["text"] = json!(text);
+    let payload = &payload;
     match channel {
         Channel::Slack { webhook_url } => {
             let mut body = json!({"text": slack::escape(text), "unfurl_links": false});
@@ -231,6 +238,15 @@ fn send(
     }
 }
 
+/// Puts the name in front of a message that doesn't start with it.
+pub fn branded(text: &str) -> String {
+    if text.starts_with(NAME) {
+        text.to_string()
+    } else {
+        format!("{NAME}: {text}")
+    }
+}
+
 /// Keeps chat apps from turning an attacker's address into something to click. Also removes
 /// secrets once more, in case something was stored by an older version.
 pub(crate) fn defang(text: &str) -> String {
@@ -249,7 +265,7 @@ pub(crate) fn shorten(text: &str, max: usize) -> String {
 pub fn alert_text(incident: &Incident, rules: &Rules, server: &str) -> String {
     let main = main_rule(incident, rules);
     let mut text = format!(
-        "[{}] {}: {}\n",
+        "{NAME} [{}] {}: {}\n",
         incident.level.name().to_uppercase(),
         place(incident, server),
         main.map_or("Suspicious activity", |r| r.title.as_str()),
@@ -365,7 +381,7 @@ pub fn main_rule<'a>(incident: &Incident, rules: &'a Rules) -> Option<&'a Rule> 
 }
 
 pub fn digest_text(incidents: &mut [Incident], rules: &Rules, server: &str) -> String {
-    let mut text = format!("awas daily summary for {server}\n");
+    let mut text = format!("{NAME} daily summary for {server}\n");
     if incidents.is_empty() {
         text.push_str("Nothing suspicious in the last 24 hours.");
         return text;

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Every message starts with "Awas", so it can't be mixed up with alerts from other tools
+
 ## 0.1.0
 
 First release.

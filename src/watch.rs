@@ -501,7 +501,7 @@ impl Watcher {
         });
         if !works.is_empty() {
             changed = true;
-            self.tell(&format!("awas can read this again: {}", works.join(", ")));
+            self.tell(&format!("Awas can read this again: {}", works.join(", ")));
         }
         if now >= self.retry_blind {
             let new: Vec<String> = self
@@ -520,7 +520,7 @@ impl Watcher {
                     .filter_map(|name| Some(format!("- {name}: {}", broken.get(name)?)))
                     .collect();
                 let text = format!(
-                    "[BLIND] {}: awas has a problem and may miss attacks.\n{}",
+                    "Awas [BLIND] {}: it has a problem and may miss attacks.\n{}",
                     self.config.server,
                     list.join("\n")
                 );
@@ -609,12 +609,12 @@ impl Watcher {
             }
             let text = if silent {
                 format!(
-                    "[SILENT] {}: no report for {} minutes. The server, its network or awas is down, or someone stopped awas.",
+                    "Awas [SILENT] {}: no report for {} minutes. The server, its network or awas is down, or someone stopped awas.",
                     agent.name,
                     (now - seen) / 60
                 )
             } else {
-                format!("{} reports again.", agent.name)
+                format!("Awas: {} reports again.", agent.name)
             };
             if self.tell(&text) {
                 self.store.set_silent(&agent.name, silent)?;
