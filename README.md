@@ -283,6 +283,7 @@ is short and worth reading.
 | `awas status` | Is it running, and what did it find |
 | `awas explain ID` | Where a score comes from, and what to do |
 | `awas agent add NAME` | Let another server report to this one |
+| `awas ignore add` | Stop scoring something harmless, such as your uptime monitor |
 | `awas test-notify` | Send a test message |
 
 The rest is in `awas help`.

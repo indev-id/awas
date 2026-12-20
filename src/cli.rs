@@ -5,6 +5,7 @@ use crate::config::{Config, SYSTEM_CONFIG, hostname};
 use crate::detect::Detector;
 use crate::engine::{Engine, Incident, Level, rank};
 use crate::hub::invite;
+use crate::ignore::{Hits, IgnoreRule, Ignores, config_id, parse_duration, parse_until};
 use crate::link::{self, JoinCode, Link, LinkState};
 use crate::net::{Allowlist, is_cloudflare, is_private, proxy};
 use crate::notify::Notifier;
@@ -88,6 +89,9 @@ enum Command {
     /// Servers that report to this one
     #[command(subcommand)]
     Agent(AgentCommand),
+    /// Findings that are not scored, such as your own scanner or uptime monitor
+    #[command(subcommand)]
+    Ignore(IgnoreCommand),
     /// Report to a main server from now on, instead of alerting from here
     Join {
         /// From `awas agent add` on the main server
@@ -108,6 +112,53 @@ enum Command {
     /// Ask the configured AI about an invented incident
     TestAi,
 }
+
+#[derive(Subcommand)]
+enum IgnoreCommand {
+    /// Ignore findings that match every value given. A running awas applies it within seconds
+    #[command(after_help = IGNORE_HELP)]
+    Add {
+        /// Why it is safe to ignore, so that others know later
+        #[arg(long)]
+        why: String,
+        /// Address, range or account, such as 203.0.113.0/24 or account:deploy*
+        #[arg(long)]
+        source: Vec<String>,
+        /// Rule, such as web.sqli or ssh.*. `awas rules` lists them
+        #[arg(long)]
+        rule: Vec<String>,
+        /// Path, user or database that was attacked, such as /api/health*
+        #[arg(long)]
+        target: Vec<String>,
+        /// The request as alerts show it, such as 'GET /search?q=*'
+        #[arg(long)]
+        sample: Vec<String>,
+        /// Server that saw it, on a main server with agents
+        #[arg(long)]
+        server: Vec<String>,
+        /// For how long, such as 12h, 7d or 2w
+        #[arg(long = "for", value_name = "DURATION", conflicts_with = "until")]
+        duration: Option<String>,
+        /// The last day, such as 2027-01-31
+        #[arg(long)]
+        until: Option<String>,
+    },
+    /// Show the rules, and what each ignored
+    List,
+    /// Stop ignoring. Rules in awas.yaml are removed there
+    Remove { id: String },
+}
+
+const DAY: i64 = 86_400;
+
+const IGNORE_HELP: &str =
+    "Each value can be given more than once: one of them must match. * stands for anything, \
+and re: starts a regular expression. `awas explain <ID> --json` shows the values of an incident.
+
+Examples:
+  awas ignore add --why \"uptime monitor\" --source 203.0.113.10 --target '/health*'
+  awas ignore add --why \"pentest by Acme\" --source 198.51.100.0/24 --for 7d
+  awas ignore add --why \"search with quotes\" --rule web.sqli --target /search";
 
 #[derive(Subcommand)]
 enum AgentCommand {
@@ -180,6 +231,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
         }
         Command::Agent(command) => agent(&config()?, command, now, &style)?,
+        Command::Ignore(command) => ignore(&config()?, command, now, &style)?,
         Command::Join { code } => join_main(cli.config.as_deref(), code)?,
         Command::Leave => {
             let mut store = Store::open(&config()?.database())?;
@@ -339,6 +391,7 @@ fn scan(
 ) -> Result<()> {
     let rules = Rules::load(config.rules_dir.as_deref())?;
     let allow = Allowlist::new(&config.allowlist)?;
+    let mut ignores = Ignores::new(&config.ignore, &[])?;
     let mut detector = Detector::default();
     let mut engine = Engine::new(config.half_life_minutes, 1, Vec::new());
     let mut incidents: Vec<Incident> = Vec::new();
@@ -377,6 +430,9 @@ fn scan(
                 cloudflare += u64::from(is_cloudflare(r.ip));
             }
             for signal in detector.observe(&record, &rules, &allow, config.learning_hours) {
+                if ignores.ignores(&signal, now) {
+                    continue;
+                }
                 incidents.extend(engine.apply(&signal, &rules));
             }
         }
@@ -520,6 +576,168 @@ fn agent(config: &Config, command: &AgentCommand, now: i64, style: &Style) -> Re
         }
     }
     Ok(())
+}
+
+fn ignore(config: &Config, command: &IgnoreCommand, now: i64, style: &Style) -> Result<()> {
+    match command {
+        IgnoreCommand::Add {
+            why,
+            source,
+            rule,
+            target,
+            sample,
+            server,
+            duration,
+            until,
+        } => {
+            let until = match (duration, until) {
+                (Some(duration), _) => Some((now + parse_duration(duration)?).to_string()),
+                (_, Some(day)) => {
+                    if parse_until(day)? <= now {
+                        bail!("{day} is over already");
+                    }
+                    Some(day.clone())
+                }
+                _ => None,
+            };
+            let mut store = Store::open(&config.database())?;
+            let mut added: Vec<IgnoreRule> = store.meta("ignores")?.unwrap_or_default();
+            let next: u64 = store.meta("ignore_next")?.unwrap_or(1);
+            let new = IgnoreRule {
+                id: format!("i{next}"),
+                why: why.clone(),
+                source: source.clone(),
+                rule: rule.clone(),
+                target: target.clone(),
+                sample: sample.clone(),
+                server: server.clone(),
+                until,
+            };
+            Ignores::new(&[], std::slice::from_ref(&new))?;
+            let recent = store.incidents_since(now - 7 * DAY)?;
+            let touched = Ignores::preview(&new, &recent)?;
+            added.push(new.clone());
+            store.set_meta("ignores", &added)?;
+            store.set_meta("ignore_next", &(next + 1))?;
+
+            println!("Added {}: {}", new.id, describe_rule(&new, now));
+            println!(
+                "A running awas applies it within a few seconds. Remove it with: awas ignore remove {}",
+                new.id
+            );
+            if touched.is_empty() {
+                println!(
+                    "\n{}",
+                    style.dim("It matches no incident of the last 7 days. If you expected some, compare with `awas explain <ID> --json`.")
+                );
+            } else {
+                println!(
+                    "\nIt would have touched these incidents of the last 7 days. They stay, only new findings are ignored:"
+                );
+                let mut lines = String::new();
+                for incident in touched.iter().take(10) {
+                    lines += &format!(
+                        "  #{:<5} {:<8} {}\n",
+                        incident.id,
+                        incident.level.name(),
+                        incident.source
+                    );
+                }
+                if touched.len() > 10 {
+                    lines += &format!("  and {} more\n", touched.len() - 10);
+                }
+                print(&lines)?;
+            }
+        }
+        IgnoreCommand::List => {
+            let store = Store::open_read_only(&config.database())?;
+            let added: Vec<IgnoreRule> = store.meta("ignores")?.unwrap_or_default();
+            let hits: BTreeMap<String, Hits> = store.meta("ignore_hits")?.unwrap_or_default();
+            let all: Vec<(String, &IgnoreRule)> = config
+                .ignore
+                .iter()
+                .enumerate()
+                .map(|(i, rule)| (config_id(i), rule))
+                .chain(added.iter().map(|rule| (rule.id.clone(), rule)))
+                .collect();
+            if all.is_empty() {
+                println!("Nothing is ignored. Add a rule with: awas ignore add --help");
+                return Ok(());
+            }
+            let mut out = String::new();
+            for (id, rule) in all {
+                out += &format!("{}  {}\n", style.bold(&id), rule.why);
+                out += &format!("    {}\n", describe_rule(rule, now));
+                let hit = hits.get(&id).copied().unwrap_or_default();
+                let mut line = if hit.findings == 0 {
+                    style.dim("nothing ignored yet")
+                } else {
+                    format!(
+                        "{} findings ignored, the last {}",
+                        hit.findings,
+                        ago(now - hit.last)
+                    )
+                };
+                if hit.evidence > 0 {
+                    line += &format!(
+                        ", {}",
+                        style.bad(&format!(
+                            "{} with evidence that an attack worked: check that this rule is right",
+                            hit.evidence
+                        ))
+                    );
+                }
+                out += &format!("    {line}\n");
+            }
+            print(&out)?;
+        }
+        IgnoreCommand::Remove { id } => {
+            if id.starts_with("config-") {
+                bail!("{id} is in awas.yaml: remove it there, then restart awas");
+            }
+            let mut store = Store::open(&config.database())?;
+            let mut added: Vec<IgnoreRule> = store.meta("ignores")?.unwrap_or_default();
+            let before = added.len();
+            added.retain(|rule| rule.id != *id);
+            if added.len() == before {
+                bail!("there is no ignore rule {id}; `awas ignore list` shows them");
+            }
+            store.set_meta("ignores", &added)?;
+            println!(
+                "{id} is removed. A running awas scores these findings again within a few seconds."
+            );
+        }
+    }
+    Ok(())
+}
+
+/// One line about what a rule matches, and until when.
+fn describe_rule(rule: &IgnoreRule, now: i64) -> String {
+    let mut parts: Vec<String> = [
+        ("source", &rule.source),
+        ("rule", &rule.rule),
+        ("target", &rule.target),
+        ("sample", &rule.sample),
+        ("server", &rule.server),
+    ]
+    .iter()
+    .filter(|(_, values)| !values.is_empty())
+    .map(|(name, values)| format!("{name} {}", values.join(" or ")))
+    .collect();
+    match rule.until.as_deref().map(parse_until) {
+        Some(Ok(until)) if until <= now => parts.push("expired".into()),
+        Some(Ok(until)) => parts.push(format!(
+            "until {}",
+            chrono::DateTime::from_timestamp(until, 0)
+                .map(|t| t
+                    .with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d %H:%M")
+                    .to_string())
+                .unwrap_or_default()
+        )),
+        _ => {}
+    }
+    parts.join(", ")
 }
 
 fn agent_lines(agents: &[Agent], config: &Config, now: i64, style: &Style) -> String {

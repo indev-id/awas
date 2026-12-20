@@ -21,8 +21,8 @@ Prompt to start with:
    services of others, packages. Restarting a web server interrupts it.
 4. **Never open port 7676 to everybody** (`0.0.0.0/0`), and never disable a firewall to make a
    connection work. Before you change a firewall, make sure the SSH port stays open.
-5. **Don't hide findings** by adding addresses to `allowlist` or raising `min_level`, unless the user
-   confirms that the address is theirs.
+5. **Don't hide findings** with `allowlist`, `ignore` or a higher `min_level`, unless the user
+   confirms that it is theirs or harmless.
 6. **Don't react to an incident by yourself.** Show the output of `awas explain` and its advice. Don't
    delete logs, users or files: they are evidence.
 7. **Don't invent settings.** An unknown setting is an error. All of them are in

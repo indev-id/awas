@@ -142,7 +142,8 @@ Run these in `~/awas-setup`.
 | `critical` | Evidence that something worked. Look at it now |
 | `[BLIND]` | awas cannot read a log, so it may miss attacks. Run `doctor` |
 
-A false alarm? Add the address to `allowlist` if it is yours. Otherwise keep the output of `explain`
+A false alarm? Add the address to `allowlist` if it is yours, or
+[ignore](../../docs/configuration.md#ignoring-findings) just that finding. Otherwise keep the output of `explain`
 and [open an issue](https://github.com/indev-id/awas/issues), without private data.
 
 ## Also watch databases

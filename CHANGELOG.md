@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ignore rules: stop scoring a finding by address, rule, path, log text or server, in `awas.yaml` or
+  with `awas ignore add`, which works without a restart and can expire
 - Every message starts with "Awas", so it can't be mixed up with alerts from other tools
 
 ## 0.1.0

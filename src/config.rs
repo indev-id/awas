@@ -2,6 +2,7 @@
 
 use crate::ai::AiConfig;
 use crate::engine::Level;
+use crate::ignore::IgnoreRule;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_yaml_ng::Value;
@@ -25,6 +26,8 @@ pub struct Config {
     pub retention_days: i64,
     /// Addresses and ranges that are never scored.
     pub allowlist: Vec<String>,
+    /// Findings that are not scored. More can be added with `awas ignore add`.
+    pub ignore: Vec<IgnoreRule>,
     pub rules_dir: Option<PathBuf>,
     pub sources: Vec<Source>,
     pub alerts: Alerts,
@@ -47,6 +50,7 @@ impl Default for Config {
             learning_hours: 24,
             retention_days: 30,
             allowlist: Vec::new(),
+            ignore: Vec::new(),
             rules_dir: None,
             sources: Vec::new(),
             alerts: Alerts::default(),
@@ -206,6 +210,7 @@ impl Config {
             bail!("digest_hour must be between 0 and 23");
         }
         crate::net::Allowlist::new(&config.allowlist)?;
+        crate::ignore::Ignores::new(&config.ignore, &[])?;
         config.ai.check()?;
         if let Some(agents) = &config.agents {
             agents.check()?;

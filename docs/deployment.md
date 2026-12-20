@@ -358,7 +358,8 @@ in the firewall too.
 | **The firewall's allowed addresses** | Who can reach port 7676 | Your agents |
 | **`allowlist` in `awas.yaml`** | Whose requests are never scored, on all servers | Your office, uptime monitors, and servers that call each other |
 
-An address in `allowlist` can attack you without an alert. Keep that list short. Agents don't need
+An address in `allowlist` can attack you without an alert. Keep that list short, and use
+[`ignore`](configuration.md#ignoring-findings) for something narrower, such as one path. Agents don't need
 to be in it to report.
 
 ### Changing things later

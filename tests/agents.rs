@@ -454,3 +454,43 @@ fn the_main_server_tells_when_an_agent_cannot_read_a_log() {
         "{alert}"
     );
 }
+
+#[test]
+fn the_main_server_ignores_what_it_is_told_to_while_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = Main::new(
+        dir.path(),
+        "ignore: [{why: lab of web-2, server: web-2, source: 198.51.100.0/24}]",
+    );
+    let mut hub = main.start();
+    let (one, two) = (
+        Server::new(dir.path(), &main, "web-1"),
+        Server::new(dir.path(), &main, "web-2"),
+    );
+    let (mut first, mut second) = (one.start(), two.start());
+    first.tick(now());
+    second.tick(now());
+
+    two.log(&line("198.51.100.7", "Failed").repeat(12));
+    second.tick(now());
+    hub.tick(now());
+    assert!(main.incidents().is_empty(), "{:#?}", main.incidents());
+
+    // As `awas ignore add` does it, while the main server runs.
+    let added = r#"[{"id": "i1", "why": "pentest", "server": "web-*", "rule": "ssh.*", "source": "192.0.2.0/24"}]"#;
+    let added: Vec<awas::ignore::IgnoreRule> = serde_json::from_str(added).unwrap();
+    main.store().set_meta("ignores", &added).unwrap();
+    one.log(&line("192.0.2.5", "Failed").repeat(12));
+    one.log(&line("198.51.100.7", "Failed").repeat(12));
+    first.tick(now());
+    hub.tick(now());
+    hub.tick(now());
+
+    let all = main.incidents();
+    assert_eq!(all.len(), 1, "{all:#?}");
+    assert_eq!(all[0].source, "198.51.100.7", "only web-2 ignores it");
+    assert!(all[0].servers.iter().eq(["web-1"]));
+    let hits: std::collections::BTreeMap<String, awas::ignore::Hits> =
+        main.store().meta("ignore_hits").unwrap().unwrap();
+    assert_eq!((hits["config-1"].findings, hits["i1"].findings), (12, 12));
+}
