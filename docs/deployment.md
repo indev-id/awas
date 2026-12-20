@@ -299,7 +299,7 @@ Reports to 203.0.113.10:7676 as web-1: last contact 5s ago
 On the main server, `sudo awas agent list` must show this:
 
 ```
-  web-1  online  last report 5s ago  0.1.0
+  web-1  online  last report 5s ago  0.2.0
 ```
 
 The main server alerts you when an agent is silent for 5 minutes.
