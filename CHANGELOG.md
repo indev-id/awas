@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - Incidents stay below `max_database_mb` (100 MB by default), and the database gives deleted
   space back to the disk every hour, on agents too. `awas doctor` shows its size
