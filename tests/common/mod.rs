@@ -29,8 +29,9 @@ pub fn server(answers: Vec<(u16, String)>) -> (String, Receiver<String>) {
                     break;
                 }
             }
-            write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            // Passed on before the answer, so a test sees every request that awas got an answer to.
             tx.send(text).unwrap();
+            write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
     });
     (url, rx)
