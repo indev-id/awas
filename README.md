@@ -110,7 +110,7 @@ curl -fsSL https://raw.githubusercontent.com/indev-id/awas/main/install.sh | sud
 Or build it yourself, with [Rust](https://rustup.rs) 1.89 or newer:
 
 ```bash
-cargo install --locked --git https://github.com/indev-id/awas --tag v0.1.0
+cargo install --locked --git https://github.com/indev-id/awas --tag v0.2.0
 ```
 
 ```bash

@@ -45,7 +45,7 @@ docker exec awas awas doctor
 
 | | |
 | --- | --- |
-| Tags | `0.1.0` (exact), `0.1` (with fixes), `latest` |
+| Tags | A version such as `0.2.0`, `0.2` for its latest fixes, or `latest` |
 | Platforms | `linux/amd64`, `linux/arm64` |
 | Size | About 20 MB |
 | Memory | About 20 MB |
