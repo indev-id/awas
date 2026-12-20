@@ -24,7 +24,8 @@ pub struct Config {
     /// New addresses and first-time sudo are only learned, not reported, during this time.
     pub learning_hours: i64,
     pub retention_days: i64,
-    /// Above this, the least serious and oldest incidents are deleted before `retention_days`.
+    /// When incidents take more than this, the least serious and oldest are deleted before
+    /// `retention_days`.
     pub max_database_mb: i64,
     /// An incident without new activity for this long is resolved.
     pub resolve_after_hours: i64,
@@ -213,7 +214,7 @@ impl Config {
             bail!("resolve_after_hours must be between 1 and 2160");
         }
         if !(10..=1_000_000).contains(&config.max_database_mb) {
-            bail!("max_database_mb must be at least 10");
+            bail!("max_database_mb must be between 10 and 1000000");
         }
         if config.retention_days < 1 {
             bail!("retention_days must be at least 1");

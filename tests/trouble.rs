@@ -381,9 +381,12 @@ fn the_database_stays_below_its_limit_and_shrinks() {
     assert!(before > 8 << 20, "{before}");
 
     let deleted = store.tidy(now, 30, 2 << 20).unwrap();
-    let (used, after) = store.size().unwrap();
+    let (incidents, after) = (store.incident_bytes().unwrap(), store.size().unwrap().1);
     assert!(deleted > 10_000, "{deleted}");
-    assert!(used <= 2 << 20 && after <= 3 << 20, "{used} {after}");
+    assert!(
+        incidents <= 2 << 20 && after <= 3 << 20,
+        "{incidents} {after}"
+    );
     assert!(
         std::fs::metadata(&path).unwrap().len() <= 3 << 20,
         "the file shrinks"
@@ -405,4 +408,23 @@ fn an_old_database_is_converted_once() {
     let store = Store::open(&path).unwrap();
     assert!(store.compact_from_now_on().unwrap());
     assert!(!store.compact_from_now_on().unwrap());
+}
+
+#[test]
+fn findings_waiting_do_not_push_out_incidents() {
+    let mut store = Store::in_memory().unwrap();
+    let mut engine = Engine::new(60.0, 1, Vec::new());
+    incident(&mut engine, IP, None);
+    let mut waiting = Signal::new(1_000, "203.0.113.9".into(), "web.xss");
+    waiting.sample = "x".repeat(2_000);
+    store
+        .save_all(&awas::store::Save {
+            incidents: &engine.into_ranked(),
+            queue: &vec![waiting; 3_000],
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(store.size().unwrap().0 > 4 << 20);
+    assert_eq!(store.tidy(1_000, 30, 1 << 20).unwrap(), 0);
+    assert_eq!(store.incidents_since(0).unwrap().len(), 1);
 }

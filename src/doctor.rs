@@ -184,21 +184,26 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
     }
     say!("\n{}", style.bold("Storage"));
     let limit = config.max_database_mb * 1_048_576;
-    match crate::store::Store::open_read_only(&config.database()).and_then(|s| s.size()) {
-        Ok((used, file)) => note(
-            used <= limit,
+    let database = config.database();
+    let size = crate::store::Store::open_read_only(&database)
+        .and_then(|s| Ok((s.incident_bytes()?, s.size()?.1)));
+    match size {
+        Ok((incidents, file)) => note(
+            incidents <= limit,
             format!(
-                "database {} of {} MB. Incidents are kept {} days, low ones {}",
-                megabytes(file.max(used)),
+                "database {}, of which incidents {} of {} MB. Incidents are kept {} days, low ones {}",
+                megabytes(file),
+                megabytes(incidents),
                 config.max_database_mb,
                 config.retention_days,
                 config.retention_days.min(7)
             ),
         ),
-        Err(_) => say!(
+        Err(_) if !database.exists() => say!(
             "  {}",
             style.dim("no database yet; `awas watch` creates it")
         ),
+        Err(e) => note(false, format!("cannot read {}: {e:#}", database.display())),
     }
     if running_as_root() {
         say!(

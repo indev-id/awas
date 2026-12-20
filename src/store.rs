@@ -452,6 +452,16 @@ impl Store {
         Ok(((pages - free) * page, pages * page))
     }
 
+    /// Bytes of incidents, which `max_database_mb` limits. Findings waiting to be sent or scored
+    /// have their own limits.
+    pub fn incident_bytes(&self) -> Result<i64> {
+        Ok(self.db.query_row(
+            "SELECT COALESCE(SUM(LENGTH(data)), 0) FROM incidents",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Lets `tidy` give free space back to the disk. Converts a database of an older version once,
     /// which rewrites it. Returns whether that happened.
     pub fn compact_from_now_on(&self) -> Result<bool> {
@@ -464,14 +474,14 @@ impl Store {
         Ok(true)
     }
 
-    /// Deletes old incidents, keeps the database below `max_bytes`, and gives the free space back
+    /// Deletes old incidents, keeps incidents below `max_bytes`, and gives the free space back
     /// to the disk. Returns how many incidents were deleted only for space.
     pub fn tidy(&self, now: i64, days: i64, max_bytes: i64) -> Result<usize> {
         self.expire(now, days)?;
         let mut deleted = 0;
         // Each round deletes a tenth, the least serious and oldest first.
         for _ in 0..20 {
-            if self.size()?.0 <= max_bytes {
+            if self.incident_bytes()? <= max_bytes {
                 break;
             }
             let count: i64 = self
