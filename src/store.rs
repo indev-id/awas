@@ -1,12 +1,13 @@
 //! The SQLite database: incidents, read positions and the detector's memory.
 
 use crate::detect::Signal;
-use crate::engine::{Incident, Level};
+use crate::engine::{Incident, Level, Resolution};
 use crate::link::AgentInfo;
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -87,7 +88,10 @@ impl Store {
              CREATE TABLE IF NOT EXISTS agents (
                  name TEXT PRIMARY KEY, code TEXT, code_until INTEGER, token TEXT,
                  last_seq INTEGER NOT NULL DEFAULT 0, last_seen INTEGER,
-                 silent INTEGER NOT NULL DEFAULT 0, info TEXT NOT NULL DEFAULT '{}');",
+                 silent INTEGER NOT NULL DEFAULT 0, info TEXT NOT NULL DEFAULT '{}');
+             CREATE TABLE IF NOT EXISTS resolutions (
+                 seq INTEGER PRIMARY KEY AUTOINCREMENT, incident INTEGER NOT NULL UNIQUE,
+                 at INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '');",
         )?;
         Ok(Self { db })
     }
@@ -384,6 +388,59 @@ impl Store {
     }
 
     /// Deletes old incidents. Those of level low go after a week, because there can be very many.
+    /// Marks an incident as resolved by hand. A running awas closes it with `resolved_after`.
+    pub fn resolve(&self, id: i64, at: i64, note: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO resolutions (incident, at, note) VALUES (?1, ?2, ?3)",
+            params![id, at, note],
+        )?;
+        Ok(())
+    }
+
+    /// Whether it was resolved by hand.
+    pub fn reopen(&self, id: i64) -> Result<bool> {
+        let deleted = self
+            .db
+            .execute("DELETE FROM resolutions WHERE incident = ?1", [id])?;
+        Ok(deleted > 0)
+    }
+
+    /// Incidents resolved by hand. Empty for a database of an older version, opened read-only.
+    pub fn resolutions(&self) -> Result<BTreeMap<i64, Resolution>> {
+        let Ok(mut query) = self
+            .db
+            .prepare("SELECT incident, at, note FROM resolutions")
+        else {
+            return Ok(BTreeMap::new());
+        };
+        let rows = query.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                Resolution {
+                    at: row.get(1)?,
+                    note: row.get(2)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Incidents resolved by hand since `seq`, and the last seq.
+    pub fn resolved_after(&self, seq: i64) -> Result<(Vec<i64>, i64)> {
+        let mut query = self
+            .db
+            .prepare("SELECT seq, incident FROM resolutions WHERE seq > ?1 ORDER BY seq")?;
+        let rows = query.query_map([seq], |row| Ok((row.get::<_, i64>(0)?, row.get(1)?)))?;
+        let mut last = seq;
+        let mut ids = Vec::new();
+        for row in rows {
+            let (seq, id) = row?;
+            last = seq;
+            ids.push(id);
+        }
+        Ok((ids, last))
+    }
+
     pub fn expire(&self, now: i64, days: i64) -> Result<()> {
         let day = 86_400;
         self.db.execute(
@@ -401,6 +458,10 @@ impl Store {
                 [count - MAX_INCIDENTS],
             )?;
         }
+        self.db.execute(
+            "DELETE FROM resolutions WHERE incident NOT IN (SELECT id FROM incidents)",
+            [],
+        )?;
         Ok(())
     }
 }

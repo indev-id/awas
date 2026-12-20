@@ -76,6 +76,8 @@ pub struct Watcher {
     rules: Rules,
     allow: Allowlist,
     ignores: Ignores,
+    /// The last `awas resolve` that was applied.
+    resolved_seq: i64,
     store: Store,
     engine: Engine,
     detector: Detector,
@@ -151,13 +153,17 @@ impl Watcher {
         let cursor: Option<String> = store.meta("journal_cursor")?.flatten();
         let detector: Detector = store.meta("detector")?.unwrap_or_default();
         let mut recent = store.incidents_since(now - 7 * DAY)?;
-        recent.retain(|i| !i.is_over(now));
+        let quiet = config.resolve_after_hours * 3_600;
+        let resolved = store.resolutions()?;
+        recent.retain(|i| !i.is_over(now, quiet) && !resolved.contains_key(&i.id));
+        let (_, resolved_seq) = store.resolved_after(0)?;
         let open = latest_per_source(recent);
         let blind = store.meta("blind")?.unwrap_or_default();
         let added: Vec<crate::ignore::IgnoreRule> = store.meta("ignores")?.unwrap_or_default();
         let mut ignores = Ignores::new(&config.ignore, &added)?;
         ignores.hits = store.meta("ignore_hits")?.unwrap_or_default();
-        let engine = Engine::new(config.half_life_minutes, store.next_id()?, open);
+        let engine =
+            Engine::new(config.half_life_minutes, store.next_id()?, open).resolve_after(quiet);
         if store.meta::<String>("digest_day")?.is_none() {
             store.set_meta("digest_day", &today())?;
         }
@@ -176,6 +182,7 @@ impl Watcher {
             rules,
             allow,
             ignores,
+            resolved_seq,
             store,
             engine,
             detector,
@@ -280,6 +287,7 @@ impl Watcher {
     pub fn tick(&mut self, now: i64) -> bool {
         self.find_files(&BTreeMap::new(), false);
         self.check_ignores();
+        self.check_resolved();
         self.detector.at(now);
         let before = self.health.values().map(|h| h.lines).sum::<u64>();
         let mut more = false;
@@ -459,6 +467,23 @@ impl Watcher {
             if self.finished.len() < MAX_UNSAVED {
                 self.finished.extend(finished);
             }
+        }
+    }
+
+    /// Closes incidents that were resolved with `awas resolve`, so new activity starts a new one.
+    fn check_resolved(&mut self) {
+        match self.store.resolved_after(self.resolved_seq) {
+            Ok((ids, last)) => {
+                self.resolved_seq = last;
+                for id in ids {
+                    if let Some(incident) = self.engine.close(id)
+                        && self.finished.len() < MAX_UNSAVED
+                    {
+                        self.finished.push(incident);
+                    }
+                }
+            }
+            Err(error) => eprintln!("resolved incidents: {error:#}"),
         }
     }
 

@@ -6,6 +6,7 @@ use crate::notify::{main_rule, verdict_text};
 use crate::rules::Rules;
 use chrono::{DateTime, Local};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::io::IsTerminal;
 
@@ -74,6 +75,7 @@ pub fn ago(seconds: i64) -> String {
 pub fn incident_table(
     incidents: &[Incident],
     rules: &Rules,
+    resolved: &BTreeSet<i64>,
     limit: usize,
     style: &Style,
 ) -> String {
@@ -86,11 +88,14 @@ pub fn incident_table(
     for incident in incidents.iter().take(limit) {
         let first = main_rule(incident, rules).map_or("", |r| r.title.as_str());
         let others = incident.rules.len().saturating_sub(1);
-        let what = if others > 0 {
+        let mut what = if others > 0 {
             format!("{first} +{others} more")
         } else {
             first.to_string()
         };
+        if resolved.contains(&incident.id) {
+            what = format!("{what}  {}", style.dim("resolved"));
+        }
         let _ = writeln!(
             out,
             "{:>5}  {}  {:>5.0}  {:<26}  {:>7}  {:<16}  {what}",

@@ -24,7 +24,7 @@ Prompt to start with:
 5. **Don't hide findings** with `allowlist`, `ignore` or a higher `min_level`, unless the user
    confirms that it is theirs or harmless.
 6. **Don't react to an incident by yourself.** Show the output of `awas explain` and its advice. Don't
-   delete logs, users or files: they are evidence.
+   delete logs, users or files: they are evidence. Don't `awas resolve` what the user hasn't looked at.
 7. **Don't invent settings.** An unknown setting is an error. All of them are in
    [configuration.md](configuration.md).
 

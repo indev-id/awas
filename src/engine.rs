@@ -18,7 +18,8 @@ pub const NOISE_CAP: f64 = 49.0;
 /// So many attacks on the input of existing pages are more than a scanner passing by tries.
 pub const MANY_ATTACKS: u64 = 100;
 /// An incident ends after a day without signals.
-const QUIET: i64 = 86_400;
+/// Without new activity for this long, an incident is resolved. `resolve_after_hours` changes it.
+pub const QUIET: i64 = 86_400;
 const MAX_OPEN: usize = 20_000;
 /// An incident whose alert could not be sent yet is kept this long.
 const WAITING: i64 = 7 * 86_400;
@@ -200,14 +201,59 @@ impl Incident {
     }
 
     /// Whether it is over. Not before its alert was sent.
-    pub fn is_over(&self, now: i64) -> bool {
-        let quiet = now - self.last_seen;
-        quiet > if self.waiting { WAITING } else { QUIET }
+    pub fn is_over(&self, now: i64, quiet: i64) -> bool {
+        now - self.last_seen
+            > if self.waiting {
+                WAITING.max(quiet)
+            } else {
+                quiet
+            }
+    }
+
+    /// Open, or resolved by somebody or because nothing happened for long.
+    pub fn state(&self, manual: Option<&Resolution>, now: i64, quiet: i64) -> State {
+        if let Some(manual) = manual {
+            return State::Resolved {
+                at: manual.at,
+                note: manual.note.clone(),
+                auto: false,
+            };
+        }
+        if self.is_over(now, quiet) {
+            return State::Resolved {
+                at: self.last_seen + quiet,
+                note: String::new(),
+                auto: true,
+            };
+        }
+        State::Open
+    }
+}
+
+/// `awas resolve`. It is kept apart from the incident, which only the running awas writes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resolution {
+    pub at: i64,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum State {
+    Open,
+    Resolved { at: i64, note: String, auto: bool },
+}
+
+impl State {
+    pub fn is_open(&self) -> bool {
+        *self == Self::Open
     }
 }
 
 pub struct Engine {
     half_life: f64,
+    quiet: i64,
     next_id: i64,
     open: HashMap<String, Incident>,
     changed: BTreeSet<String>,
@@ -217,6 +263,7 @@ impl Engine {
     pub fn new(half_life_minutes: f64, next_id: i64, open: Vec<Incident>) -> Self {
         Self {
             half_life: half_life_minutes * 60.0,
+            quiet: QUIET,
             next_id,
             open: open.into_iter().map(|i| (i.source.clone(), i)).collect(),
             changed: BTreeSet::new(),
@@ -233,7 +280,7 @@ impl Engine {
         if self
             .open
             .get(&signal.source)
-            .is_some_and(|i| i.is_over(signal.ts))
+            .is_some_and(|i| i.is_over(signal.ts, self.quiet))
         {
             finished = self.open.remove(&signal.source);
         }
@@ -275,6 +322,20 @@ impl Engine {
         finished
     }
 
+    /// Seconds without activity after which an incident is resolved.
+    #[must_use]
+    pub fn resolve_after(mut self, seconds: i64) -> Self {
+        self.quiet = seconds;
+        self
+    }
+
+    /// Ends an incident that was resolved by hand, so new activity starts a new one.
+    pub fn close(&mut self, id: i64) -> Option<Incident> {
+        let source = self.open.iter().find(|(_, i)| i.id == id)?.0.clone();
+        self.changed.remove(&source);
+        self.open.remove(&source)
+    }
+
     pub fn next_id(&self) -> i64 {
         self.next_id
     }
@@ -297,7 +358,8 @@ impl Engine {
 
     /// Drops what is over from memory; it stays in the database. Call after saving.
     pub fn prune(&mut self, now: i64) {
-        self.open.retain(|_, i| !i.is_over(now));
+        let quiet = self.quiet;
+        self.open.retain(|_, i| !i.is_over(now, quiet));
         if self.open.len() > MAX_OPEN {
             // The id decides between thousands that came in the same second.
             let key = |i: &Incident| (i.waiting, i.level, i.last_seen, i.id);

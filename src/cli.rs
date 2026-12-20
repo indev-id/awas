@@ -3,7 +3,7 @@
 use crate::ai::{Ai, facts};
 use crate::config::{Config, SYSTEM_CONFIG, hostname};
 use crate::detect::Detector;
-use crate::engine::{Engine, Incident, Level, rank};
+use crate::engine::{Engine, Incident, Level, State, rank};
 use crate::hub::invite;
 use crate::ignore::{Hits, IgnoreRule, Ignores, config_id, parse_duration, parse_until};
 use crate::link::{self, JoinCode, Link, LinkState};
@@ -18,7 +18,7 @@ use crate::{doctor, render, tail};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -71,8 +71,28 @@ enum Command {
         /// Hours to look back
         #[arg(long, default_value_t = 24)]
         hours: i64,
+        /// Also show resolved incidents
+        #[arg(long)]
+        all: bool,
         #[arg(long)]
         json: bool,
+    },
+    /// Mark incidents as handled. If their source comes back, that is a new incident
+    Resolve {
+        /// Incident IDs, from `awas status`
+        #[arg(required_unless_present = "up_to")]
+        ids: Vec<i64>,
+        /// Every open incident up to this level, such as low or medium
+        #[arg(long, conflicts_with = "ids")]
+        up_to: Option<Level>,
+        /// Why, shown by `awas explain`
+        #[arg(long, default_value = "")]
+        note: String,
+    },
+    /// Undo `awas resolve`
+    Reopen {
+        #[arg(required = true)]
+        ids: Vec<i64>,
     },
     /// Show where the score of one incident comes from
     Explain {
@@ -207,7 +227,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Command::Init { path } => init(path)?,
         Command::Watch { once, from_start } => watch(config()?, *once, *from_start, now)?,
-        Command::Status { hours, json } => return status(&config()?, *hours, *json, now, &style),
+        Command::Status { hours, all, json } => {
+            return status(&config()?, *hours, *all, *json, now, &style);
+        }
+        Command::Resolve { ids, up_to, note } => resolve(&config()?, ids, *up_to, note, now)?,
+        Command::Reopen { ids } => reopen(&config()?, ids, now)?,
         Command::Explain {
             id,
             json,
@@ -216,15 +240,20 @@ fn run(cli: Cli) -> Result<ExitCode> {
         } => {
             let config = config()?;
             let rules = Rules::load(config.rules_dir.as_deref())?;
-            let incident = Store::open_read_only(&config.database())?
+            let store = Store::open_read_only(&config.database())?;
+            let incident = store
                 .incident(*id)?
                 .with_context(|| format!("there is no incident {id}"))?;
+            let quiet = config.resolve_after_hours * 3_600;
+            let state = incident.state(store.resolutions()?.get(id), now, quiet);
             if *ai_preview {
                 print(&format!("{:#}\n", facts(&incident, &rules)))?;
             } else if *json {
-                print(&format!("{:#}\n", describe(&incident, &rules)))?;
+                let mut described = describe(&incident, &rules);
+                described["resolution"] = json!(state);
+                print(&format!("{described:#}\n"))?;
             } else {
-                print(&explain(&incident, &rules, &style))?;
+                print(&(state_line(&state, &style) + &explain(&incident, &rules, &style)))?;
             }
             if *ai {
                 return ask_ai(&config, &incident, &rules, &style);
@@ -460,7 +489,7 @@ fn scan(
     if incidents.is_empty() {
         out += "Nothing to show.\n";
     } else {
-        out += &incident_table(&incidents, &rules, 20, style);
+        out += &incident_table(&incidents, &rules, &BTreeSet::new(), 20, style);
         for incident in incidents.iter().filter(|i| i.level >= Level::High).take(3) {
             out += &format!(
                 "\n{}\n{}",
@@ -853,7 +882,97 @@ fn watch(config: Config, once: bool, from_start: bool, now: i64) -> Result<()> {
     Ok(())
 }
 
-fn status(config: &Config, hours: i64, as_json: bool, now: i64, style: &Style) -> Result<ExitCode> {
+/// For `explain`: empty while the incident is open.
+fn state_line(state: &State, style: &Style) -> String {
+    let State::Resolved { at, note, auto } = state else {
+        return String::new();
+    };
+    let how = if *auto {
+        "automatically, no new activity".to_string()
+    } else if note.is_empty() {
+        "by hand".to_string()
+    } else {
+        format!("by hand: {note}")
+    };
+    format!(
+        "{}\n\n",
+        style.good(&format!("Resolved {} {how}", render::clock(*at)))
+    )
+}
+
+fn resolve(config: &Config, ids: &[i64], up_to: Option<Level>, note: &str, now: i64) -> Result<()> {
+    let store = Store::open(&config.database())?;
+    if store.meta::<Link>("link")?.is_some() {
+        bail!("this server reports to a main server: resolve incidents there");
+    }
+    let quiet = config.resolve_after_hours * 3_600;
+    let resolved = store.resolutions()?;
+    let incidents: Vec<Incident> = match up_to {
+        Some(level) => store
+            .incidents_since(now - quiet - 8 * DAY)?
+            .into_iter()
+            .filter(|i| i.level <= level && i.state(resolved.get(&i.id), now, quiet).is_open())
+            .collect(),
+        None => ids
+            .iter()
+            .map(|id| {
+                store
+                    .incident(*id)?
+                    .with_context(|| format!("there is no incident {id}"))
+            })
+            .collect::<Result<_>>()?,
+    };
+    if incidents.is_empty() {
+        println!("Nothing to resolve: no open incident up to that level.");
+        return Ok(());
+    }
+    for incident in &incidents {
+        store.resolve(incident.id, now, note.trim())?;
+    }
+    let list: Vec<String> = incidents.iter().map(|i| format!("#{}", i.id)).collect();
+    println!("Resolved {}.", list.join(", "));
+    println!(
+        "A running awas closes them within seconds. If a source comes back, that is a new incident, with its own alert."
+    );
+    Ok(())
+}
+
+fn reopen(config: &Config, ids: &[i64], now: i64) -> Result<()> {
+    let store = Store::open(&config.database())?;
+    let quiet = config.resolve_after_hours * 3_600;
+    for id in ids {
+        let incident = store
+            .incident(*id)?
+            .with_context(|| format!("there is no incident {id}"))?;
+        if store.reopen(*id)? {
+            if incident.is_over(now, quiet) {
+                println!(
+                    "#{id} is no longer resolved by hand, but nothing happened for {}h, so it stays resolved.",
+                    config.resolve_after_hours
+                );
+            } else {
+                println!("#{id} is open again. New activity from its source is a new incident.");
+            }
+        } else if incident.is_over(now, quiet) {
+            println!(
+                "#{id} was resolved automatically, after {}h without activity.",
+                config.resolve_after_hours
+            );
+        } else {
+            println!("#{id} is open.");
+        }
+    }
+    Ok(())
+}
+
+fn status(
+    config: &Config,
+    hours: i64,
+    all: bool,
+    as_json: bool,
+    now: i64,
+    style: &Style,
+) -> Result<ExitCode> {
     let rules = Rules::load(config.rules_dir.as_deref())?;
     let store = Store::open_read_only(&config.database())?;
     let heartbeat: i64 = store.meta("heartbeat")?.unwrap_or(0);
@@ -868,6 +987,12 @@ fn status(config: &Config, hours: i64, as_json: bool, now: i64, style: &Style) -
     let mut incidents = store.incidents_since(now - hours.max(1) * 3_600)?;
     rank(&mut incidents);
     let counts = count_levels(&incidents);
+    let quiet = config.resolve_after_hours * 3_600;
+    let manual = store.resolutions()?;
+    let states: BTreeMap<i64, State> = incidents
+        .iter()
+        .map(|i| (i.id, i.state(manual.get(&i.id), now, quiet)))
+        .collect();
     let limit = HEARTBEAT * 3 + 2 * i64::try_from(config.interval).unwrap_or(i64::MAX / 4);
     let online = now - heartbeat <= limit;
     let blind = health
@@ -881,7 +1006,14 @@ fn status(config: &Config, hours: i64, as_json: bool, now: i64, style: &Style) -
     };
     if as_json {
         let levels: BTreeMap<&str, usize> = counts.iter().map(|(l, n)| (l.name(), *n)).collect();
-        let all: Vec<_> = incidents.iter().map(|i| describe(i, &rules)).collect();
+        let all: Vec<_> = incidents
+            .iter()
+            .map(|i| {
+                let mut described = describe(i, &rules);
+                described["resolution"] = json!(states[&i.id]);
+                described
+            })
+            .collect();
         let silent = config.agents.as_ref().map_or(5, |a| a.silent_after_minutes) * 60;
         let agents_json: Vec<_> = agents
             .iter()
@@ -954,12 +1086,24 @@ fn status(config: &Config, hours: i64, as_json: bool, now: i64, style: &Style) -
         );
     }
     out += &format!("\nLast {hours} hours: {}\n\n", level_line(&counts, style));
-    if incidents.is_empty() {
+    let resolved: BTreeSet<i64> = states
+        .iter()
+        .filter(|(_, state)| !state.is_open())
+        .map(|(id, _)| *id)
+        .collect();
+    let shown: Vec<Incident> = incidents
+        .into_iter()
+        .filter(|i| all || !resolved.contains(&i.id))
+        .collect();
+    if shown.is_empty() && resolved.is_empty() {
         out += "Nothing suspicious.\n";
+    } else if shown.is_empty() {
+        out += "Nothing open.\n";
     } else {
         out += &incident_table(
-            &incidents,
+            &shown,
             &rules,
+            &resolved,
             if std::io::stdout().is_terminal() {
                 15
             } else {
@@ -967,7 +1111,18 @@ fn status(config: &Config, hours: i64, as_json: bool, now: i64, style: &Style) -
             },
             style,
         );
+    }
+    if !shown.is_empty() {
         out += &format!("\n{}\n", style.dim("Details: awas explain <ID>"));
+    }
+    if !all && !resolved.is_empty() {
+        out += &format!(
+            "{}\n",
+            style.dim(&format!(
+                "{} resolved, not shown: awas status --all",
+                resolved.len()
+            ))
+        );
     }
     print(&out)?;
     Ok(code)

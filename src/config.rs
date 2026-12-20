@@ -24,6 +24,8 @@ pub struct Config {
     /// New addresses and first-time sudo are only learned, not reported, during this time.
     pub learning_hours: i64,
     pub retention_days: i64,
+    /// An incident without new activity for this long is resolved.
+    pub resolve_after_hours: i64,
     /// Addresses and ranges that are never scored.
     pub allowlist: Vec<String>,
     /// Findings that are not scored. More can be added with `awas ignore add`.
@@ -49,6 +51,7 @@ impl Default for Config {
             half_life_minutes: 60.0,
             learning_hours: 24,
             retention_days: 30,
+            resolve_after_hours: 24,
             allowlist: Vec::new(),
             ignore: Vec::new(),
             rules_dir: None,
@@ -202,6 +205,9 @@ impl Config {
         }
         if config.half_life_minutes.is_nan() || config.half_life_minutes <= 0.0 {
             bail!("half_life_minutes must be more than 0");
+        }
+        if !(1..=24 * 90).contains(&config.resolve_after_hours) {
+            bail!("resolve_after_hours must be between 1 and 2160");
         }
         if config.retention_days < 1 {
             bail!("retention_days must be at least 1");

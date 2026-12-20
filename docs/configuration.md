@@ -11,6 +11,7 @@ unnoticed.
 | `interval` | `5` | Seconds between checks |
 | `half_life_minutes` | `60` | Points halve after this long |
 | `learning_hours` | `24` | Known addresses and sudo users are learned first, not reported |
+| `resolve_after_hours` | `24` | An incident without new activity for this long is [resolved](how-it-works.md#incidents) |
 | `retention_days` | `30` | Incidents older than this are deleted, those of level low after a week |
 | `allowlist` | `[]` | Addresses and ranges that are never scored |
 | `ignore` | `[]` | Findings that are not scored, see [below](#ignoring-findings) |

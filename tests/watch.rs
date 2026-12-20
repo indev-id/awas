@@ -2,7 +2,7 @@
 #![expect(clippy::unwrap_used)]
 
 use awas::config::Config;
-use awas::engine::Level;
+use awas::engine::{Level, QUIET, State};
 use awas::store::Store;
 use awas::watch::Watcher;
 use std::io::{Read, Write};
@@ -164,4 +164,63 @@ fn https_works() {
         error.as_ref().is_ok() || error.as_ref().unwrap_err().to_string().contains("answered"),
         "{error:?}"
     );
+}
+
+#[test]
+fn a_resolved_incident_is_closed_and_a_return_is_new() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("auth.log");
+    append(&log, "old line\n");
+    let now = chrono::Utc::now().timestamp();
+    let (url, requests) = server(vec![200, 200]);
+    let mut watcher = Watcher::new(config(dir.path(), Some(&url)), false, now).unwrap();
+    watcher.tick(now);
+    append(&log, &attack(now, 20));
+    watcher.tick(now + 5);
+    assert!(requests.recv().unwrap().contains("critical"));
+
+    // `awas resolve`, while awas runs.
+    let store = Store::open(&dir.path().join("data/awas.db")).unwrap();
+    let before = store.incidents_since(0).unwrap().remove(0);
+    let first = before.id;
+    store.resolve(first, now + 10, "password changed").unwrap();
+    watcher.tick(now + 10);
+
+    append(&log, &attack(now + 20, 20));
+    watcher.tick(now + 20);
+    let again = requests
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    assert!(again.contains("critical"), "the return is told: {again}");
+    drop(watcher);
+
+    let mut all = store.incidents_since(0).unwrap();
+    all.sort_by_key(|i| i.id);
+    assert_eq!(all.len(), 2, "{all:#?}");
+    assert_eq!(all[0].id, first);
+    assert_eq!(
+        all[0].events, before.events,
+        "nothing added after it was resolved"
+    );
+    let manual = store.resolutions().unwrap();
+    assert_eq!(
+        all[0].state(manual.get(&first), now + 30, QUIET),
+        State::Resolved {
+            at: now + 10,
+            note: "password changed".into(),
+            auto: false
+        }
+    );
+    let second = &all[1];
+    assert!(
+        second
+            .state(manual.get(&second.id), now + 30, QUIET)
+            .is_open()
+    );
+    let later = second.last_seen + QUIET + 1;
+    assert!(matches!(
+        second.state(None, later, QUIET),
+        State::Resolved { auto: true, .. }
+    ));
+    assert!(store.reopen(first).unwrap() && !store.reopen(first).unwrap());
 }
