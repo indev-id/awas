@@ -74,8 +74,10 @@ impl Store {
 
     fn prepare(db: Connection) -> Result<Self> {
         db.busy_timeout(Duration::from_secs(5))?;
+        // Only takes effect for a new database; `compact_from_now_on` converts an old one.
         db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS incidents (
+            "PRAGMA auto_vacuum = INCREMENTAL;
+             CREATE TABLE IF NOT EXISTS incidents (
                  id INTEGER PRIMARY KEY, last_seen INTEGER NOT NULL,
                  level TEXT NOT NULL, data TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS incidents_last_seen ON incidents (last_seen);
@@ -441,7 +443,62 @@ impl Store {
         Ok((ids, last))
     }
 
-    pub fn expire(&self, now: i64, days: i64) -> Result<()> {
+    /// Bytes in use, and bytes of the file. Deleted rows leave free space in the file until `tidy`.
+    pub fn size(&self) -> Result<(i64, i64)> {
+        let get = |pragma: &str| self.db.query_row(pragma, [], |r| r.get::<_, i64>(0));
+        let pages = get("PRAGMA page_count")?;
+        let free = get("PRAGMA freelist_count")?;
+        let page = get("PRAGMA page_size")?;
+        Ok(((pages - free) * page, pages * page))
+    }
+
+    /// Lets `tidy` give free space back to the disk. Converts a database of an older version once,
+    /// which rewrites it. Returns whether that happened.
+    pub fn compact_from_now_on(&self) -> Result<bool> {
+        let mode: i64 = self.db.query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
+        if mode == 2 {
+            return Ok(false);
+        }
+        self.db
+            .execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;")?;
+        Ok(true)
+    }
+
+    /// Deletes old incidents, keeps the database below `max_bytes`, and gives the free space back
+    /// to the disk. Returns how many incidents were deleted only for space.
+    pub fn tidy(&self, now: i64, days: i64, max_bytes: i64) -> Result<usize> {
+        self.expire(now, days)?;
+        let mut deleted = 0;
+        // Each round deletes a tenth, the least serious and oldest first.
+        for _ in 0..20 {
+            if self.size()?.0 <= max_bytes {
+                break;
+            }
+            let count: i64 = self
+                .db
+                .query_row("SELECT COUNT(*) FROM incidents", [], |r| r.get(0))?;
+            if count == 0 {
+                break;
+            }
+            deleted += self.db.execute(
+                "DELETE FROM incidents WHERE id IN (SELECT id FROM incidents ORDER BY
+                 CASE level WHEN 'low' THEN 0 WHEN 'medium' THEN 1 WHEN 'high' THEN 2 ELSE 3 END,
+                 last_seen LIMIT ?1)",
+                [(count / 10).max(100)],
+            )?;
+        }
+        self.db.execute(
+            "DELETE FROM resolutions WHERE incident NOT IN (SELECT id FROM incidents)",
+            [],
+        )?;
+        // Frees one page per step, so it has to run to its end.
+        let mut vacuum = self.db.prepare("PRAGMA incremental_vacuum")?;
+        let mut steps = vacuum.query([])?;
+        while steps.next()?.is_some() {}
+        Ok(deleted)
+    }
+
+    fn expire(&self, now: i64, days: i64) -> Result<()> {
         let day = 86_400;
         self.db.execute(
             "DELETE FROM incidents WHERE last_seen < ?1 OR (level = 'low' AND last_seen < ?2)",

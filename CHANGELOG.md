@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The database stays below `max_database_mb` (100 MB by default) and gives deleted space back to
+  the disk every hour, on agents too. `awas doctor` shows its size
 - Incidents are resolved: by hand with `awas resolve`, or after `resolve_after_hours` without new
   activity. `awas status` shows open ones, `--all` also the resolved ones
 

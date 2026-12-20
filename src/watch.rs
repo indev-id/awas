@@ -149,6 +149,12 @@ impl Watcher {
                 (rules, Allowlist::new(&config.allowlist)?, None)
             }
         };
+        // Rewrites the file once; with too little disk for that, awas still runs.
+        match store.compact_from_now_on() {
+            Ok(true) => eprintln!("converted the database once, so that it can shrink"),
+            Ok(false) => {}
+            Err(e) => eprintln!("could not convert the database so that it can shrink: {e:#}"),
+        }
         let positions: BTreeMap<String, Position> = store.meta("positions")?.unwrap_or_default();
         let cursor: Option<String> = store.meta("journal_cursor")?.flatten();
         let detector: Detector = store.meta("detector")?.unwrap_or_default();
@@ -162,6 +168,7 @@ impl Watcher {
         let added: Vec<crate::ignore::IgnoreRule> = store.meta("ignores")?.unwrap_or_default();
         let mut ignores = Ignores::new(&config.ignore, &added)?;
         ignores.hits = store.meta("ignore_hits")?.unwrap_or_default();
+        ignores.forget_removed();
         let engine =
             Engine::new(config.half_life_minutes, store.next_id()?, open).resolve_after(quiet);
         if store.meta::<String>("digest_day")?.is_none() {
@@ -338,7 +345,7 @@ impl Watcher {
             if busy {
                 self.save(now);
             }
-            let result = self.deliver(now);
+            let result = self.deliver(now).and_then(|()| self.tidy(now));
             self.check_database(result.err());
             self.check_sources(now);
             self.ping(now);
@@ -742,11 +749,26 @@ impl Watcher {
         })
     }
 
-    fn daily(&mut self, now: i64) -> Result<()> {
-        if now - self.last_expire >= 3_600 {
-            self.store.expire(now, self.config.retention_days)?;
-            self.last_expire = now;
+    /// Once an hour: deletes old incidents, keeps the database below its limit, and gives free
+    /// space back to the disk, for example after a flood or after the main server was away.
+    fn tidy(&mut self, now: i64) -> Result<()> {
+        if now - self.last_expire < 3_600 {
+            return Ok(());
         }
+        self.last_expire = now;
+        let max = self.config.max_database_mb * 1_048_576;
+        let deleted = self.store.tidy(now, self.config.retention_days, max)?;
+        if deleted > 0 {
+            eprintln!(
+                "the database reached {} MB: deleted {deleted} old incidents, the least serious first",
+                self.config.max_database_mb
+            );
+        }
+        Ok(())
+    }
+
+    fn daily(&mut self, now: i64) -> Result<()> {
+        self.tidy(now)?;
         let Some(hour) = self.config.alerts.digest_hour else {
             return Ok(());
         };
