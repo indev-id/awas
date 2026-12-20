@@ -6,6 +6,7 @@ use crate::detect::{Detector, Signal};
 use crate::engine::{Engine, Incident};
 use crate::http;
 use crate::hub::Hub;
+use crate::ignore::Ignores;
 use crate::journal::Journal;
 use crate::link::{Link, Sender, Settings, merge};
 use crate::net::Allowlist;
@@ -74,6 +75,7 @@ pub struct Watcher {
     config: Config,
     rules: Rules,
     allow: Allowlist,
+    ignores: Ignores,
     store: Store,
     engine: Engine,
     detector: Detector,
@@ -152,6 +154,9 @@ impl Watcher {
         recent.retain(|i| !i.is_over(now));
         let open = latest_per_source(recent);
         let blind = store.meta("blind")?.unwrap_or_default();
+        let added: Vec<crate::ignore::IgnoreRule> = store.meta("ignores")?.unwrap_or_default();
+        let mut ignores = Ignores::new(&config.ignore, &added)?;
+        ignores.hits = store.meta("ignore_hits")?.unwrap_or_default();
         let engine = Engine::new(config.half_life_minutes, store.next_id()?, open);
         if store.meta::<String>("digest_day")?.is_none() {
             store.set_meta("digest_day", &today())?;
@@ -170,6 +175,7 @@ impl Watcher {
         let mut watcher = Self {
             rules,
             allow,
+            ignores,
             store,
             engine,
             detector,
@@ -273,6 +279,7 @@ impl Watcher {
     /// Nothing that goes wrong here may stop awas: it keeps watching and tells about it.
     pub fn tick(&mut self, now: i64) -> bool {
         self.find_files(&BTreeMap::new(), false);
+        self.check_ignores();
         self.detector.at(now);
         let before = self.health.values().map(|h| h.lines).sum::<u64>();
         let mut more = false;
@@ -332,9 +339,10 @@ impl Watcher {
 
         if self.hub.is_some() {
             match self.store.inbox(self.scored) {
-                Ok((received, last)) => {
+                Ok((mut received, last)) => {
                     busy |= last > self.scored;
                     self.scored = last;
+                    received.retain(|signal| !self.ignores.ignores(signal, now));
                     self.apply(&received);
                 }
                 Err(error) => self.check_database(Some(error)),
@@ -423,6 +431,8 @@ impl Watcher {
                     .observe(record, &self.rules, &self.allow, hours),
             );
         }
+        let now = chrono::Utc::now().timestamp();
+        signals.retain(|signal| !self.ignores.ignores(signal, now));
         if signals.is_empty() {
             return;
         }
@@ -449,6 +459,20 @@ impl Watcher {
             if self.finished.len() < MAX_UNSAVED {
                 self.finished.extend(finished);
             }
+        }
+    }
+
+    /// Takes rules from `awas ignore add` and `remove` without a restart.
+    fn check_ignores(&mut self) {
+        let added = match self.store.meta::<Vec<crate::ignore::IgnoreRule>>("ignores") {
+            Ok(added) => added.unwrap_or_default(),
+            Err(error) => {
+                eprintln!("ignore rules: {error:#}");
+                return;
+            }
+        };
+        for problem in self.ignores.update(&self.config.ignore, &added) {
+            eprintln!("left out: {problem}");
         }
     }
 
@@ -675,6 +699,7 @@ impl Watcher {
             ("health", serde_json::to_string(&self.health)?),
             ("next_id", serde_json::to_string(&self.engine.next_id())?),
             ("heartbeat", serde_json::to_string(&now)?),
+            ("ignore_hits", serde_json::to_string(&self.ignores.hits)?),
         ];
         if now >= self.save_detector {
             self.detector.prune(now);

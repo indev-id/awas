@@ -13,6 +13,7 @@ unnoticed.
 | `learning_hours` | `24` | Known addresses and sudo users are learned first, not reported |
 | `retention_days` | `30` | Incidents older than this are deleted, those of level low after a week |
 | `allowlist` | `[]` | Addresses and ranges that are never scored |
+| `ignore` | `[]` | Findings that are not scored, see [below](#ignoring-findings) |
 | `rules_dir` | none | Folder with your own rules |
 | `sources` | `[]` | See below |
 | `alerts.min_level` | `high` | `low`, `medium`, `high` or `critical` |
@@ -123,6 +124,62 @@ A webhook gets JSON with `version`, `type` (`incident`, `digest`, `awas` or `tes
 `text`. For incidents, `incident` has the same fields as `awas explain <ID> --json`. Parts of
 it are written by attackers: never run it, and treat it as data if you pass it to an AI.
 
+## Ignoring findings
+
+`allowlist` trusts an address completely. `ignore` is narrower: your uptime monitor on `/health`, a
+scanner you hired for one week, or a search page whose queries look like SQL injection.
+
+```yaml
+ignore:
+  - why: uptime monitor checks the database page
+    source: 203.0.113.10
+    target: /health*
+  - why: our own scanner, until the audit is over
+    source: [198.51.100.0/24, 192.0.2.7]
+    rule: web.*
+    until: 2027-03-31
+  - why: product search allows quotes, and nothing else uses q=
+    rule: web.sqli
+    target: /search
+    sample: 're:\?q=[^&]*$'
+    server: shop-*
+```
+
+| Field | Matches | Example |
+| --- | --- | --- |
+| `why` | Needed, so others know later | `uptime monitor` |
+| `source` | The attacker: address, range, or `account:`/`user:` name | `203.0.113.0/24`, `account:deploy*` |
+| `rule` | The rule that found it. `awas rules` lists them | `web.sqli`, `ssh.*` |
+| `target` | The path without `?…`, user or database that was attacked | `/api/health*` |
+| `sample` | The request as alerts show it, such as `GET /search?q=… -> 200`, or the log text of SSH and databases. It has the user agent only for `web.scanner-ua` | `*/health?deep=1*` |
+| `server` | The server that saw it, on a main server with agents | `web-2` |
+| `until` | The last day, optional | `2027-03-31` |
+
+A finding is ignored when **every field given** matches. Each field takes one value or a list, and
+one of them must match. `*` stands for anything, and `re:` starts a regular expression.
+`awas explain <ID> --json` shows the values of an incident. A rule must name at least one field, and
+can't match every attack.
+
+**Without a restart:** `awas ignore add` takes the same fields, and a running awas applies it within
+seconds. It shows which incidents of the last week the rule would have touched, so you can check it
+first:
+
+```bash
+sudo awas ignore add --why "pentest by Acme" --source 198.51.100.0/24 --for 7d
+```
+
+| Command | |
+| --- | --- |
+| `awas ignore list` | All rules, and how many findings each ignored |
+| `awas ignore remove i1` | Score them again. Rules in `awas.yaml` are removed there |
+
+- **Ignored is gone:** an ignored finding doesn't count, and doesn't appear in `status`. Existing
+  incidents stay as they are.
+- **Evidence is counted:** if a rule ignores evidence that an attack worked, `awas ignore list`
+  says so in red. Look at the rule again.
+- **With agents**, put rules on the main server: they apply to every server. An agent's own rules
+  apply to what it sends.
+
 ## Agents
 
 **Setting it up?** Follow [the guide](deployment.md#several-servers), with the firewall and a test of the
@@ -149,7 +206,7 @@ alerts:
 
 Restart awas after `join` and `leave`.
 
-- **An agent uses** its own `sources`, `interval`, `learning_hours` and `allowlist`. The main
+- **An agent uses** its own `sources`, `interval`, `learning_hours`, `allowlist` and `ignore`. The main
   server adds its own `allowlist` and `rules_dir`; change them there and restart it. Channels, AI
   and `rules_dir` in an agent's file are ignored.
 - **What is sent:** findings with secrets removed, and the names and errors of the log files.

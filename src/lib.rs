@@ -10,6 +10,7 @@ pub mod doctor;
 pub mod engine;
 pub mod http;
 pub mod hub;
+pub mod ignore;
 pub mod journal;
 pub mod link;
 pub mod net;
