@@ -13,6 +13,7 @@ unnoticed.
 | `learning_hours` | `24` | Known addresses and sudo users are learned first, not reported |
 | `resolve_after_hours` | `24` | An incident without new activity for this long is [resolved](how-it-works.md#incidents) |
 | `retention_days` | `30` | Incidents older than this are deleted, those of level low after a week |
+| `max_database_mb` | `100` | When incidents take more than this, the least serious and oldest are deleted early. See [storage](#storage) |
 | `allowlist` | `[]` | Addresses and ranges that are never scored |
 | `ignore` | `[]` | Findings that are not scored, see [below](#ignoring-findings) |
 | `rules_dir` | none | Folder with your own rules |
@@ -220,6 +221,19 @@ Restart awas after `join` and `leave`.
 - **A hacked agent** can send false findings under its own name, so it can cause false alarms. It
   can't read incidents, keys or channels, or change what other servers reported.
 - Keep the main server apart from the servers it watches, and update it first.
+
+## Storage
+
+awas keeps no log lines: only incidents, and what it needs to carry on. Pruning is always on.
+
+| What | How long |
+| --- | --- |
+| Incidents | `retention_days` (30), those of level low 7 days. When they take more than `max_database_mb` (100 MB), the least serious and oldest go first |
+| An agent's findings while the main server is away | Up to 50,000. Those with evidence go last |
+| Findings from agents, on the main server | Until they are scored, a few seconds. At most 4 MB waiting per agent |
+
+Once an hour awas deletes what is too old and gives the space back to the disk. `awas doctor` shows
+the size. A database from an older version is rewritten once, at the first start.
 
 ## AI
 

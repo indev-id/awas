@@ -182,6 +182,29 @@ pub fn run(config: &Config, now: i64, style: &Style) -> bool {
             ),
         );
     }
+    say!("\n{}", style.bold("Storage"));
+    let limit = config.max_database_mb * 1_048_576;
+    let database = config.database();
+    let size = crate::store::Store::open_read_only(&database)
+        .and_then(|s| Ok((s.incident_bytes()?, s.size()?.1)));
+    match size {
+        Ok((incidents, file)) => note(
+            incidents <= limit,
+            format!(
+                "database {}, of which incidents {} of {} MB. Incidents are kept {} days, low ones {}",
+                megabytes(file),
+                megabytes(incidents),
+                config.max_database_mb,
+                config.retention_days,
+                config.retention_days.min(7)
+            ),
+        ),
+        Err(_) if !database.exists() => say!(
+            "  {}",
+            style.dim("no database yet; `awas watch` creates it")
+        ),
+        Err(e) => note(false, format!("cannot read {}: {e:#}", database.display())),
+    }
     if running_as_root() {
         say!(
             "\n{}",
@@ -231,6 +254,15 @@ fn last_lines(path: &Path) -> std::io::Result<Vec<String>> {
         lines.remove(0); // Probably half a line.
     }
     Ok(lines.split_off(lines.len().saturating_sub(200)))
+}
+
+fn megabytes(bytes: i64) -> String {
+    let megabytes = bytes as f64 / 1_048_576.0;
+    if megabytes < 1.0 {
+        format!("{:.0} KB", bytes as f64 / 1_024.0)
+    } else {
+        format!("{megabytes:.1} MB")
+    }
 }
 
 pub fn running_as_root() -> bool {

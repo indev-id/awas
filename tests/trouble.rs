@@ -330,7 +330,7 @@ fn old_incidents_go_first_when_they_are_low() {
     let probe = Signal::new(1_000, "203.0.113.1".into(), "web.xss");
     engine.apply(&probe, &rules);
     store.save(&engine.into_ranked(), &[]).unwrap();
-    store.expire(1_000 + 8 * 86_400, 30).unwrap();
+    store.tidy(1_000 + 8 * 86_400, 30, i64::MAX).unwrap();
     let left = store.incidents_since(0).unwrap();
     assert_eq!((left.len(), left[0].level), (1, Level::High));
 }
@@ -357,4 +357,74 @@ fn a_flood_within_one_second_cannot_fill_the_memory() {
     engine.prune(1_000);
     let left = engine.into_ranked();
     assert_eq!((left.len(), left[0].source.as_str()), (10_000, IP));
+}
+
+#[test]
+fn the_database_stays_below_its_limit_and_shrinks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("awas.db");
+    let mut store = Store::open(&path).unwrap();
+    let rules = Rules::load(None).unwrap();
+    let now = 1_000_000;
+    let mut engine = Engine::new(60.0, 1, Vec::new());
+    incident(&mut engine, IP, None);
+    for i in 0..20_000_u32 {
+        let address = format!("10.{}.{}.{}", i >> 16, (i >> 8) & 255, i & 255);
+        let mut probe = Signal::new(now, address, "web.xss");
+        probe.sample = "GET /search?q=<script>".repeat(10);
+        engine.apply(&probe, &rules);
+    }
+    let all = engine.into_ranked();
+    let critical = all[0].id;
+    store.save(&all, &[]).unwrap();
+    let (_, before) = store.size().unwrap();
+    assert!(before > 8 << 20, "{before}");
+
+    let deleted = store.tidy(now, 30, 2 << 20).unwrap();
+    let (incidents, after) = (store.incident_bytes().unwrap(), store.size().unwrap().1);
+    assert!(deleted > 10_000, "{deleted}");
+    assert!(
+        incidents <= 2 << 20 && after <= 3 << 20,
+        "{incidents} {after}"
+    );
+    assert!(
+        std::fs::metadata(&path).unwrap().len() <= 3 << 20,
+        "the file shrinks"
+    );
+    assert!(
+        store.incident(critical).unwrap().is_some(),
+        "the serious one stays"
+    );
+}
+
+#[test]
+fn an_old_database_is_converted_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("awas.db");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("PRAGMA auto_vacuum = NONE; CREATE TABLE incidents (id INTEGER PRIMARY KEY, last_seen INTEGER NOT NULL, level TEXT NOT NULL, data TEXT NOT NULL);")
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    assert!(store.compact_from_now_on().unwrap());
+    assert!(!store.compact_from_now_on().unwrap());
+}
+
+#[test]
+fn findings_waiting_do_not_push_out_incidents() {
+    let mut store = Store::in_memory().unwrap();
+    let mut engine = Engine::new(60.0, 1, Vec::new());
+    incident(&mut engine, IP, None);
+    let mut waiting = Signal::new(1_000, "203.0.113.9".into(), "web.xss");
+    waiting.sample = "x".repeat(2_000);
+    store
+        .save_all(&awas::store::Save {
+            incidents: &engine.into_ranked(),
+            queue: &vec![waiting; 3_000],
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(store.size().unwrap().0 > 4 << 20);
+    assert_eq!(store.tidy(1_000, 30, 1 << 20).unwrap(), 0);
+    assert_eq!(store.incidents_since(0).unwrap().len(), 1);
 }

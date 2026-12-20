@@ -318,7 +318,14 @@ impl Ignores {
         }
         self.rules = rules;
         self.added = added.to_vec();
+        self.forget_removed();
         problems
+    }
+
+    /// Counts of rules that are gone, so they don't pile up.
+    pub fn forget_removed(&mut self) {
+        let rules = &self.rules;
+        self.hits.retain(|id, _| rules.iter().any(|r| r.id == *id));
     }
 
     pub fn is_empty(&self) -> bool {
