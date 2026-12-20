@@ -10,7 +10,17 @@ the rest.
 ## Incidents
 
 Alerts are about incidents, not lines. Each source has at most one open incident: an address,
-an attacked account (`account:root`) or a local user (`user:bob`). It ends after 24 quiet hours.
+an attacked account (`account:root`) or a local user (`user:bob`).
+
+**An incident is resolved** after 24 hours without new activity (`resolve_after_hours`), or when you
+run `awas resolve <ID>`. Either way it is closed: if the source comes back, that is a new incident,
+with its own alert. `awas status` shows open incidents, and `--all` also the resolved ones.
+
+| Command | |
+| --- | --- |
+| `awas resolve 110 115 --note "blocked"` | Resolve these. The note appears in `awas explain` |
+| `awas resolve --up-to low` | Resolve every open incident of level low |
+| `awas reopen 110` | Undo `resolve`. New activity is still a new incident |
 
 IPv6 addresses are grouped by /64, because one customer owns that whole range.
 

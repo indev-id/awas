@@ -282,6 +282,7 @@ is short and worth reading.
 | `awas watch` | Keep watching and alert |
 | `awas status` | Is it running, and what did it find |
 | `awas explain ID` | Where a score comes from, and what to do |
+| `awas resolve ID` | Mark an incident as handled. Quiet ones resolve by themselves after a day |
 | `awas agent add NAME` | Let another server report to this one |
 | `awas ignore add` | Stop scoring something harmless, such as your uptime monitor |
 | `awas test-notify` | Send a test message |

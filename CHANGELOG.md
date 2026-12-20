@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Incidents are resolved: by hand with `awas resolve`, or after `resolve_after_hours` without new
+  activity. `awas status` shows open ones, `--all` also the resolved ones
+
 ## 0.2.0
 
 - Ignore rules: stop scoring a finding by address, rule, path, log text or server, in `awas.yaml` or
